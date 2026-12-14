@@ -155,7 +155,9 @@ def db_path(data_dir: Path) -> Path:
 
 def connect(data_dir: Path) -> sqlite3.Connection:
     data_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path(data_dir))
+    # FastAPI puede abrir la conexión (dependencia) en un hilo del pool y usarla en otro.
+    # Cada petición tiene su propia conexión y la usa de forma secuencial, así que no hay acceso concurrente.
+    conn = sqlite3.connect(db_path(data_dir), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
