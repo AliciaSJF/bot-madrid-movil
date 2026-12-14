@@ -1,6 +1,8 @@
 """Plantillas Jinja: filtros, variables globales y render() con el mensaje flash."""
 
+import hashlib
 from datetime import date, datetime
+from functools import lru_cache
 from pathlib import Path
 
 from fastapi import Request
@@ -63,6 +65,19 @@ def activity_label(activity: str) -> str:
     return activity.split(" · ", 1)[-1]
 
 
+@lru_cache(maxsize=64)
+def _static_hash(path: str, mtime_ns: int) -> str:
+    return hashlib.sha256((STATIC_DIR / path).read_bytes()).hexdigest()[:10]
+
+
+def static_url(path: str) -> str:
+    """«/static/style.css?v=<hash>»: si el archivo cambia, cambia la URL y el móvil no usa la copia vieja de su caché."""
+    try:
+        return f"/static/{path}?v={_static_hash(path, (STATIC_DIR / path).stat().st_mtime_ns)}"
+    except OSError:
+        return f"/static/{path}"
+
+
 templates.env.filters["slot"] = format_slot
 templates.env.filters["activity"] = activity_label
 templates.env.filters["weekday"] = weekday_short
@@ -70,6 +85,7 @@ templates.env.filters["day_month"] = day_month
 templates.env.filters["long_day"] = long_day
 templates.env.filters["until"] = time_until
 templates.env.globals.update(
+    static_url=static_url,
     SECTION_LABELS=SECTION_LABELS,
     MODES=jobs_repo.MODES,
     ON_FREE=jobs_repo.ON_FREE,
