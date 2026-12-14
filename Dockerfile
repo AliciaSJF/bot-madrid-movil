@@ -17,7 +17,9 @@ RUN python -c "import tomllib; print('\n'.join(tomllib.load(open('pyproject.toml
     && rm /tmp/requirements.txt
 
 # Chromium de Playwright con sus librerías del sistema (la versión casa con el paquete instalado)
-RUN python -m playwright install --with-deps chromium \
+# libatomic1: la necesita el Node que trae Playwright y no viene en la imagen slim
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && python -m playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/*
 
 COPY src ./src

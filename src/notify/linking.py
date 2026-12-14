@@ -5,6 +5,7 @@
 3. process_updates(): lee los mensajes pendientes (getUpdates) y guarda el chat en el perfil del código.
 """
 
+import hashlib
 import secrets
 import sqlite3
 from collections.abc import Callable
@@ -18,6 +19,9 @@ from src.notify.telegram import CallbackQuery, TelegramClient
 LINK_TTL = timedelta(minutes=15)
 OFFSET_KEY = "telegram_update_offset"
 BOT_USERNAME_KEY = "telegram_bot_username"
+# Huella del token con el que se guardaron el usuario del bot y el offset: si cambia el bot
+# (otro token), ambos dejan de valer (los update_id son de cada bot)
+TOKEN_FP_KEY = "telegram_token_fp"
 
 
 def client(settings: Settings) -> TelegramClient:
@@ -25,8 +29,24 @@ def client(settings: Settings) -> TelegramClient:
     return TelegramClient(token)
 
 
+def _token_fingerprint(settings: Settings) -> str:
+    token = settings.telegram_bot_token.get_secret_value() if settings.telegram_bot_token else ""
+    return hashlib.sha256(token.encode()).hexdigest()[:16]
+
+
+def _forget_if_token_changed(conn: sqlite3.Connection, settings: Settings) -> None:
+    """Olvida usuario del bot y offset si se guardaron con otro token."""
+    fingerprint = _token_fingerprint(settings)
+    if get_setting(conn, TOKEN_FP_KEY) == fingerprint:
+        return
+    conn.execute("DELETE FROM app_settings WHERE key IN (?, ?)", (BOT_USERNAME_KEY, OFFSET_KEY))
+    set_setting(conn, TOKEN_FP_KEY, fingerprint)
+    conn.commit()
+
+
 def bot_username(conn: sqlite3.Connection, settings: Settings) -> str:
     """Usuario del bot (getMe), guardado para no preguntarlo en cada visita."""
+    _forget_if_token_changed(conn, settings)
     username = get_setting(conn, BOT_USERNAME_KEY)
     if username is None:
         username = client(settings).bot_username()
@@ -56,6 +76,7 @@ def process_updates(
     Devuelve los perfiles que se han vinculado ahora.
     """
     telegram = client(settings)
+    _forget_if_token_changed(conn, settings)
     offset = get_setting(conn, OFFSET_KEY)
     updates, next_offset = telegram.get_updates(int(offset) if offset else None, wait_s)
 

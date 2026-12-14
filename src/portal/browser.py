@@ -37,9 +37,13 @@ def session_file(settings: Settings, profile_id: int) -> Path:
 
 @contextmanager
 def open_context(
-    settings: Settings, storage_state: Path | None = None, exclusive: bool = True
+    settings: Settings, storage_state: Path | None = None, exclusive: bool = True, trace_path: Path | None = None
 ) -> Iterator[BrowserContext]:
-    """exclusive=False solo para reservas: no esperan a nadie (lo demás no corre cerca de una apertura)."""
+    """exclusive=False solo para reservas: no esperan a nadie (lo demás no corre cerca de una apertura).
+
+    trace_path: guarda una traza de Playwright (capturas y DOM de cada paso; se abre con
+    `playwright show-trace`). Incluye lo que se envía al portal: no usar en pasos con login.
+    """
     lock = _BROWSER_LOCK if exclusive else nullcontext()
     with lock, sync_playwright() as pw:
         browser = pw.chromium.launch(headless=settings.headless, channel=settings.browser_channel or None)
@@ -53,7 +57,13 @@ def open_context(
             context.set_default_timeout(DEFAULT_TIMEOUT_MS)
             context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
             context.route("**/*", _skip_heavy_resources)
-            yield context
+            if trace_path is not None:
+                context.tracing.start(screenshots=True, snapshots=True)
+            try:
+                yield context
+            finally:
+                if trace_path is not None:
+                    context.tracing.stop(path=trace_path)
         finally:
             browser.close()
 

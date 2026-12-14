@@ -50,6 +50,12 @@ SERVICE_CARD_TITLES = {
     "piscina": "Nado libre en piscina cubierta",
 }
 
+# Menús que contienen palabras de acción («Reserva…») pero solo navegan: el capturador puede pulsarlos
+# (src/portal/capture.py). Títulos exactos, tal como salen en la tarjeta.
+MENU_TITLES = frozenset({
+    "Reserva de clases abiertas",  # verificado 2026-12-14 (sección de la Home y de cada centro)
+})
+
 # --- Lista de centros de un servicio (AltaEventos?token=...): verificado 2026-09-30 ---
 
 # Sala multitrabajo: 43 centros; nado libre: 36. El mismo centro tiene el mismo id en ambas.

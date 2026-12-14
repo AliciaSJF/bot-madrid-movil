@@ -23,7 +23,7 @@ from src.portal.booking import AddOutcome, BookingSession, Cart, ConfirmResult, 
 from src.worker.scheduler import Worker
 
 MADRID = ZoneInfo("Europe/Madrid")
-SLOT = datetime(2026, 10, 3, 19, 0, tzinfo=MADRID)
+SLOT = datetime(2037, 10, 3, 19, 0, tzinfo=MADRID)  # sábado, en el futuro: _finish compara con la hora real
 OPENS = SLOT - timedelta(hours=49)  # 1 oct 18:00
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -750,7 +750,7 @@ def test_one_booking_at_a_time_per_profile(settings, sent, monkeypatch, profiles
             return False
 
     monkeypatch.setattr(mod, "BookingSession", lambda *a, **k: Tracked(FakeClock(OPENS)))
-    threads = [threading.Thread(target=core_booking.run_booking, args=(settings, job_id)) for job_id in ids]
+    threads = [threading.Thread(target=core_booking.run_booking, args=(settings, job_id, FakeClock(OPENS))) for job_id in ids]
     for t in threads:
         t.start()
     for t in threads:

@@ -12,7 +12,9 @@ Contexto para Claude Code. Léelo entero antes de tocar código. Si algo de aqu�
 | 4a. Lista de polideportivos por servicio + favoritos | ✅ probado con cuenta real |
 | 4b. Turnos de la semana con plazas libres | ✅ probado con cuenta real |
 | 5–8. Reserva en la apertura, reintentos, monedero, vigilancia y avisos con botón «Observar» | ✅ compra real verificada el 30/09 (y anulada); falta probar una apertura real con compra |
-| 5–11 | pendiente |
+| 9–10. Front con turnos reales, Telegram | ✅ hecho |
+| 11. Docker | ✅ desplegado en el homelab (14/12), ver «Despliegue» |
+| 12. Flujo por centro (Centro → clases abiertas / uso libre → actividad), clases como Pilates | 🔜 portal explorado el 14/12; falta código |
 
 ## 1. Qué es y para qué
 
@@ -23,9 +25,17 @@ Servicios que interesan ahora mismo:
 - Sala multitrabajo / musculación
 - Nado libre en piscina cubierta
 
-Corre en una Raspberry Pi de casa, dentro de un contenedor Docker, y se controla desde una interfaz web pensada primero para el móvil.
+Corre en un contenedor Docker y se controla desde una interfaz web pensada primero para el móvil.
 
-Es un proyecto de uso doméstico para 2 usuarios (la dueña del proyecto y su pareja). No es un servicio público ni multiusuario abierto.
+Es un proyecto de uso doméstico para 2 usuarios. No es un servicio público ni multiusuario abierto.
+
+**Este repo es un fork.** La autora original lo corre en su Raspberry Pi con sus cuentas y su bot de Telegram; este fork corre en otro equipo (homelab) con cuentas y bot de Telegram propios. Son instalaciones independientes: no hay que apagar una para usar la otra (solo chocarían si compartieran token de Telegram o cuenta del portal). Al usuario de este fork le interesan sobre todo, en su centro principal «La Fundi»: sala de musculación, Pilates y Baloncesto acondicionamiento.
+
+### Despliegue en el homelab (14/12)
+
+- Stack: `/srv/docker/stacks/bot-madrid-movil/` (`docker-compose.yml` + `.env` con el token de Telegram); datos (BD, sesiones, capturas): `/srv/docker/volumes/bot-madrid-movil/`. Construye la imagen desde este repo: `docker compose up -d --build`.
+- Puerto solo en `127.0.0.1:8487` (Docker se salta UFW); acceso por Tailscale con `sudo tailscale serve --bg --https=8443 http://127.0.0.1:8487` (HTTPS, necesario para la PWA). El `:443` de `tailscale serve` es de otra app.
+- `data/` del repo es de root (lo creó un Docker antiguo): para la CLI en local usar `DATA_DIR=/srv/docker/volumes/bot-madrid-movil`. El `.env` del repo no lleva token de Telegram para no tener dos copias escuchando el mismo bot.
 
 ## 2. Prioridad de diseño: MÓVIL PRIMERO
 
@@ -116,6 +126,17 @@ Esto es lo observado hasta ahora. Se irá ampliando; marca como **verificado** l
 
 - La sesión guardada (`storage_state`) sigue valiendo entre ejecuciones; con sesión no aparece el enlace `IniciarSesion`.
 - Sección "Entradas de uso libre" con tarjetas `article` + `h4[title]` que navegan por JavaScript (sin `href`): "Sala multitrabajo", "Nado libre en piscina cubierta", "Oferta de entradas por uso y centro", "Vaso de enseñanza", etc.
+
+### Navegación por centro y clases abiertas (verificado 2026-12-14, solo navegando)
+
+- La Home con sesión trae secciones con tarjetas `article` + `h4[title]`: «Centros deportivos municipales» (lista de centros; La Fundi sale primera), «Reserva de clases abiertas» (categorías: «Oferta de actividades por día y centro», «Actividades en sala», «Actividades acuáticas», «Cubo Gym Cross training / Funcional», «Actividades de raqueta», «Deporte en la calle», «Actividades en familia», «Otras actividades»…), «Alquiler de unidades deportivas», «Entradas de uso libre» y «Escuelas y clases de inscripción mensual» (inscripción y pago de clases mensuales: otro flujo, sin estudiar).
+- Pulsar un centro → `/DeportesWeb/Centro?token=…` con las mismas secciones filtradas para ese centro. La Fundi: clases abiertas = Actividades en sala, Cubo Gym, Actividades de raqueta, Deporte en la calle, Otras actividades; uso libre = solo Sala multitrabajo.
+- Pulsar una categoría sustituye la lista por sus actividades sin cambiar de URL (UpdatePanel). La Fundi › Actividades en sala: Ciclo sala, Circuito fitness, Cuerpo mente, Entrenamiento en suspensión, Entrenamiento por intervalos, Estiramientos relajación, Fitness, Fuerza en sala multitrabajo, Fuerza GAP, Fuerza general, Funcional, **Pilates**, Yoga. › Otras actividades: **Baloncesto acondicionamiento**. › Deporte en la calle: Marcha nórdica por Madrid.
+- Pulsar la actividad (o «Sala multitrabajo» desde el centro) → **la misma página `AltaEventos?token=…` que ya conoce el bot, con el centro ya elegido** (no sale la lista de centros): calendario `data-day`, bloque `div.media` (h4 = «Pilates» / «SALA MUSCULACIÓN», `<p>` edad «De 16 a 64 años», `<p>` duración 60′/90′) y `ul.media-list` › `li.media` (h4 hora, spans libres y `/aforo`, `<strike>` si no se puede). `read_slots` / `select_day` funcionan tal cual.
+- La edad viene como «De N a M años» (no solo «A partir de…»): `EXTRACT_SLOTS_JS` la toma por subtítulo y la actividad queda «Pilates · De 16 a 64 años». Hay que tratarla como edad.
+- **Apertura de las clases: coherente con 49 h.** Lunes 14/12 a las 15:09: Pilates mar 15:45 4/20 y Baloncesto mar 19:00 15/16 (ya abiertos); Pilates mié 19:00 20/20, Baloncesto mié 19:00 16/16 y Sala mié 17:15 30/30 (a más de 49 h: sin abrir). Sala mié 14:15 ya tenía reservas (27/30).
+- Sin verificar (hace falta una reserva real que pida el usuario): que pulsar la hora de una clase lleve al mismo `CarritoConfirmar`, su precio, y si el abono de uso libre cubre las clases o se pagan con monedero.
+- Capturas en `/srv/docker/volumes/bot-madrid-movil/capturas/20261214-14*` (con datos personales: no son fixtures).
 
 ### Lista de polideportivos de un servicio (verificado 2026-09-30)
 

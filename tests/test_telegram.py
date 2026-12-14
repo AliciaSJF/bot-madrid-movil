@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from src.api.app import create_app
 from src.config import Settings
@@ -84,6 +85,20 @@ def test_each_profile_links_its_own_chat(conn, settings, fake):
     assert profiles_repo.find_by_link_code(conn, code_a, NOW) is None
     linking.process_updates(conn, settings, NOW)
     assert fake.offsets[-1] == 12
+
+
+def test_changing_bot_token_forgets_cached_username_and_offset(conn, settings, fake):
+    linking.start_link(conn, settings, 1, NOW)
+    fake.pending = [StartMessage(40, 111, "", "A")]
+    linking.process_updates(conn, settings, NOW)
+    assert linking.bot_username(conn, settings) == "deportes_casa_bot"
+
+    # Otro bot (otro token): su nombre es otro y sus update_id empiezan de nuevo
+    fake.bot_username = lambda: "mi_otro_bot"
+    other = settings.model_copy(update={"telegram_bot_token": SecretStr("999:xyz")})
+    assert linking.bot_username(conn, other) == "mi_otro_bot"
+    linking.process_updates(conn, other, NOW)
+    assert fake.offsets[-1] is None
 
 
 def test_expired_or_unknown_code_does_not_link(conn, settings, fake):
