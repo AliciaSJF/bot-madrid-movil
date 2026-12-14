@@ -28,6 +28,7 @@ from datetime import datetime, timedelta
 from src import portal
 from src.config import Settings
 from src.core import slots as core_slots
+from src.core.catalog import target as target_of
 from src.db import crypto
 from src.db import jobs as jobs_repo
 from src.db import profiles as profiles_repo
@@ -79,8 +80,7 @@ class Clock:
 def slot_label(settings: Settings, job: jobs_repo.Job) -> str:
     start = job.slot_at.astimezone(settings.zone)
     lane = f" · {job.activity.split(' · ', 1)[1]}" if " · " in job.activity else ""
-    service = jobs_repo.SERVICES[job.service]
-    return f"{service} · {job.center}{lane} · {short_day(start)} {start:%H:%M}"
+    return f"{job.offer.title} · {job.center}{lane} · {short_day(start)} {start:%H:%M}"
 
 
 def short_day(moment: datetime) -> str:
@@ -243,7 +243,7 @@ def _prepare_with_retries(conn, job, session, username, password, day, opens, cl
         try:
             relogged = session.start(username, password)
             _attempt(conn, job.id, "sesion", "ok", "login hecho" if relogged else "sesión guardada válida")
-            session.prepare(job.service, job.center_id, day)
+            session.prepare(_target(conn, job), day)
             return
         except portal.PortalError as exc:
             _attempt(conn, job.id, f"preparar #{n}", "error", str(exc))
@@ -251,11 +251,15 @@ def _prepare_with_retries(conn, job, session, username, password, day, opens, cl
                 raise
 
 
+def _target(conn, job):
+    return target_of(conn, job.center_id, job.offer, job.center)
+
+
 def _back_to_slot(conn, job, session, day) -> None:
     """Tras mirar el carrito antes de la hora, vuelve a la página del turno (con reintentos)."""
     for n in range(1, PREPARE_TRIES + 1):
         try:
-            session.recover(job.service, job.center_id, day)
+            session.recover(_target(conn, job), day)
             return
         except portal.BrowserClosed:
             raise
@@ -353,7 +357,7 @@ def _click_until_in_cart(conn, settings, job, session, at, day, clock) -> tuple[
                     return False, f"{reason} (el portal no respondió en {_minutes(attempt_window(settings))})"
                 session.capture(f"intento{n}")
                 clock.sleep(wait)
-                session.recover(job.service, job.center_id, day)
+                session.recover(_target(conn, job), day)
                 _attempt(conn, job.id, "reentrar", "ok", f"página del turno abierta de nuevo (tras esperar {wait} s)")
             else:
                 failures_in_a_row = 0  # el portal ha respondido al clic: se vuelve a ir rápido

@@ -9,6 +9,7 @@ from fastapi.templating import Jinja2Templates
 from jinja2 import pass_context
 
 from src.db import jobs as jobs_repo
+from src.offers import SECTION_LABELS
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
@@ -45,7 +46,7 @@ templates.env.filters["activity"] = activity_label
 templates.env.filters["weekday"] = weekday_short
 templates.env.filters["day_month"] = day_month
 templates.env.globals.update(
-    SERVICES=jobs_repo.SERVICES,
+    SECTION_LABELS=SECTION_LABELS,
     MODES=jobs_repo.MODES,
     ON_FREE=jobs_repo.ON_FREE,
     STATUS_LABELS=jobs_repo.STATUS_LABELS,

@@ -11,9 +11,12 @@ from src.config import Settings
 from src.core import slots as core_slots
 from src.db import slots as slots_repo
 from src.db.database import connect, init_db
+from src.offers import Offer, Target
 from src.portal.slots import PortalSlot, read_slots
 
 MADRID = ZoneInfo("Europe/Madrid")
+POOL = Offer("uso_libre", "", "Nado libre en piscina cubierta")
+POOL_DAOIZ = Target(58, "Daoíz y Velarde", POOL)
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
@@ -37,6 +40,7 @@ def test_read_slots_from_portal_markup():
         PortalSlot(day, time(10, 0), "Nado libre · Calle central", 4, 10, True),
         PortalSlot(day, time(10, 0), "Nado libre · Calle CON BORDILLO", 2, 6, True),
         PortalSlot(day, time(18, 0), "SALA MUSCULACION", 1, 20, True),  # la edad no es subtítulo
+        PortalSlot(day, time(19, 0), "Pilates", 1, 20, True),  # «De 16 a 64 años» tampoco
     ]
 
 
@@ -92,12 +96,12 @@ def conn(settings):
 def test_replace_days_overwrites_only_those_days(conn):
     d1, d2 = date(2026, 10, 1), date(2026, 10, 2)
     t0 = datetime(2026, 9, 30, 12, 0, tzinfo=MADRID)
-    slots_repo.replace_days(conn, "piscina", 58, [d1, d2], [stored(d1, time(9), 1), stored(d2, time(9), 2)], t0)
-    slots_repo.replace_days(conn, "piscina", 58, [d1], [], t0 + timedelta(minutes=5))  # d1 ya sin turnos
+    slots_repo.replace_days(conn, POOL.key, 58, [d1, d2], [stored(d1, time(9), 1), stored(d2, time(9), 2)], t0)
+    slots_repo.replace_days(conn, POOL.key, 58, [d1], [], t0 + timedelta(minutes=5))  # d1 ya sin turnos
 
-    assert [s.day for s in slots_repo.list_slots(conn, "piscina", 58, [d1, d2])] == [d2]
-    assert slots_repo.oldest_fetch(conn, "piscina", 58, [d1, d2]) == t0
-    assert slots_repo.oldest_fetch(conn, "piscina", 58, [d1, d2, date(2026, 10, 3)]) is None
+    assert [s.day for s in slots_repo.list_slots(conn, POOL.key, 58, [d1, d2])] == [d2]
+    assert slots_repo.oldest_fetch(conn, POOL.key, 58, [d1, d2]) == t0
+    assert slots_repo.oldest_fetch(conn, POOL.key, 58, [d1, d2, date(2026, 10, 3)]) is None
 
 
 def test_refresh_is_skipped_if_recent(monkeypatch, conn, settings):
@@ -106,16 +110,16 @@ def test_refresh_is_skipped_if_recent(monkeypatch, conn, settings):
     days = [date(2026, 10, 1)]
     now = datetime(2026, 9, 30, 12, 0, tzinfo=MADRID)
 
-    assert core_slots.refresh_slots(conn, settings, 1, "piscina", 58, days, now) is True
-    assert core_slots.refresh_slots(conn, settings, 1, "piscina", 58, days, now + timedelta(seconds=30)) is False
-    assert core_slots.refresh_slots(conn, settings, 1, "piscina", 58, days, now + timedelta(minutes=2)) is True
+    assert core_slots.refresh_slots(conn, settings, 1, POOL_DAOIZ, days, now) is True
+    assert core_slots.refresh_slots(conn, settings, 1, POOL_DAOIZ, days, now + timedelta(seconds=30)) is False
+    assert core_slots.refresh_slots(conn, settings, 1, POOL_DAOIZ, days, now + timedelta(minutes=2)) is True
     assert len(calls) == 2
 
 
 def test_needs_refresh_when_old_or_missing(conn):
     days = [date(2026, 10, 1)]
     now = datetime(2026, 9, 30, 12, 0, tzinfo=MADRID)
-    assert core_slots.needs_refresh(conn, "piscina", 58, days, now)
-    slots_repo.replace_days(conn, "piscina", 58, days, [], now)
-    assert not core_slots.needs_refresh(conn, "piscina", 58, days, now + timedelta(minutes=5))
-    assert core_slots.needs_refresh(conn, "piscina", 58, days, now + timedelta(minutes=11))
+    assert core_slots.needs_refresh(conn, POOL, 58, days, now)
+    slots_repo.replace_days(conn, POOL.key, 58, days, [], now)
+    assert not core_slots.needs_refresh(conn, POOL, 58, days, now + timedelta(minutes=5))
+    assert core_slots.needs_refresh(conn, POOL, 58, days, now + timedelta(minutes=11))

@@ -5,7 +5,7 @@
 {% macro job_card(job) %}
 <li class="card job{% if not job.is_active and job.status not in ("reservado", "revisar") %} is-done{% endif %}">
   <div class="job-head">
-    <span class="job-service">{{ SERVICES[job.service] }}</span>
+    <span class="job-service">{{ job.offer.title }}</span>
     <span class="badge badge-{{ job.status }}">{{ STATUS_LABELS[job.status] }}</span>
   </div>
   <p class="job-when">{{ job.slot_at | slot }}</p>

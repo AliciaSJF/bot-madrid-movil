@@ -465,3 +465,30 @@ input.search {
 .btn-delete { min-height: var(--tap); padding: 0 8px; color: var(--muted); }
 
 .empty { text-align: center; padding: 32px 0; color: var(--muted); }
+
+/* --- reservar por centro --- */
+
+.center-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.center-bar form { margin: 0; }
+.btn.btn-small { width: auto; min-height: var(--tap); padding: 8px 14px; font-size: .9rem; }
+
+.shortcut-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 8px; }
+.shortcut-grid .service-card { min-height: 96px; font-size: 1.05rem; overflow-wrap: anywhere; hyphens: auto; }
+.service-card-meta { color: var(--muted); font-weight: 400; font-size: .8rem; }
+
+.offer-list { margin-bottom: 8px; }
+.category { margin-bottom: 8px; padding: 0; }
+.category summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: var(--tap); padding: 10px 14px; font-weight: 700; cursor: pointer; list-style: none;
+}
+.category summary::-webkit-details-marker { display: none; }
+.category summary::after { content: "›"; color: var(--muted); font-size: 1.3rem; transition: transform .15s; }
+.category[open] summary::after { transform: rotate(90deg); }
+.category summary .filter-count { margin-left: auto; color: var(--muted); font-weight: 400; }
+.category .offer-list { padding: 0 8px 8px; }
+
+.star[aria-pressed="true"] { color: #d97706; }
+
+.step-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.step-row .step { margin: 0; }

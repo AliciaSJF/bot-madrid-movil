@@ -4,7 +4,8 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-SERVICES = {"multitrabajo": "Sala multitrabajo", "piscina": "Nado libre"}
+from src.offers import Offer
+
 MODES = {"reservar": "Reservar", "observar": "Observar plazas libres"}
 ON_FREE = {"reservar": "Reservar automáticamente", "avisar": "Solo avisarme"}
 
@@ -32,8 +33,8 @@ class Job:
     profile_id: int
     center: str  # nombre del polideportivo en el momento de programar
     center_id: int | None  # facility_code del portal
-    activity: str  # p. ej. "Nado libre · Calle central"; vacío en jobs antiguos
-    service: str
+    activity: str  # bloque de turnos en la página: p. ej. "Nado libre · Calle central"; vacío en jobs antiguos
+    offer: Offer  # qué se pulsa en el centro para llegar a los turnos
     slot_at: datetime  # UTC
     mode: str
     on_free: str | None
@@ -61,7 +62,7 @@ def _from_row(row: sqlite3.Row) -> Job:
         center=row["center"],
         center_id=row["center_id"],
         activity=row["activity"],
-        service=row["service"],
+        offer=Offer.parse(row["offer"]),
         slot_at=datetime.fromisoformat(row["slot_at"]),
         mode=row["mode"],
         on_free=row["on_free"],
@@ -77,7 +78,7 @@ def create_job(
     center_id: int,
     center: str,
     activity: str,
-    service: str,
+    offer: Offer,
     slot_at: datetime,
     mode: str,
     on_free: str | None,
@@ -87,14 +88,14 @@ def create_job(
         raise ValueError("slot_at debe llevar zona horaria")
     now = datetime.now(UTC).isoformat()
     cur = conn.execute(
-        "INSERT INTO jobs (profile_id, center_id, center, activity, service, slot_at, mode, on_free, dry_run, "
+        "INSERT INTO jobs (profile_id, center_id, center, activity, offer, slot_at, mode, on_free, dry_run, "
         "status, created_at, updated_at, source_job_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', ?, ?, ?)",
         (
             profile_id,
             center_id,
             center,
             activity,
-            service,
+            offer.key,
             slot_at.astimezone(UTC).isoformat(),
             mode,
             on_free if mode == "observar" else None,
@@ -115,7 +116,7 @@ def create_watch_from(conn: sqlite3.Connection, job: Job, on_free: str = "reserv
     if existing:
         return existing["id"]
     return create_job(
-        conn, job.profile_id, job.center_id, job.center, job.activity, job.service,
+        conn, job.profile_id, job.center_id, job.center, job.activity, job.offer,
         job.slot_at, "observar", on_free, source_job_id=job.id,
     )
 

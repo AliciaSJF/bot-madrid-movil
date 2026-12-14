@@ -1,4 +1,4 @@
-"""Turnos de un centro: consultarlos en el portal, guardarlos y decidir su estado.
+"""Turnos de una oferta de un centro: consultarlos en el portal, guardarlos y decidir su estado.
 
 Estado de cada turno (lo que ve la usuaria):
     libre      ya abierto y con plazas → reservar
@@ -16,6 +16,7 @@ from src import portal
 from src.config import Settings
 from src.core.connection import with_session
 from src.db import slots as slots_repo
+from src.offers import Offer, Target
 
 # Reglas del portal (madrid.es). Observado el 2026-09-30: los turnos a menos de 49 h ya tenían
 # reservas y los de más de 49 h tenían libres = aforo.
@@ -73,14 +74,14 @@ def week(today: date) -> list[date]:
 
 
 def get_slots(
-    conn: sqlite3.Connection, settings: Settings, service: str, center_id: int, days: list[date], now: datetime
+    conn: sqlite3.Connection, settings: Settings, offer: Offer, center_id: int, days: list[date], now: datetime
 ) -> list[SlotView]:
-    stored = slots_repo.list_slots(conn, service, center_id, days)
+    stored = slots_repo.list_slots(conn, offer.key, center_id, days)
     return [classify(s, now, settings.zone) for s in stored]
 
 
-def needs_refresh(conn: sqlite3.Connection, service: str, center_id: int, days: list[date], now: datetime) -> bool:
-    oldest = slots_repo.oldest_fetch(conn, service, center_id, days)
+def needs_refresh(conn: sqlite3.Connection, offer: Offer, center_id: int, days: list[date], now: datetime) -> bool:
+    oldest = slots_repo.oldest_fetch(conn, offer.key, center_id, days)
     return oldest is None or now - oldest > STALE_AFTER
 
 
@@ -88,25 +89,27 @@ def refresh_slots(
     conn: sqlite3.Connection,
     settings: Settings,
     profile_id: int,
-    service: str,
-    center_id: int,
+    target: Target,
     days: list[date],
     now: datetime,
 ) -> bool:
     """Consulta el portal y guarda la foto. Devuelve False si se omitió por haberse consultado hace poco."""
-    oldest = slots_repo.oldest_fetch(conn, service, center_id, days)
+    oldest = slots_repo.oldest_fetch(conn, target.offer.key, target.center_id, days)
     if oldest is not None and now - oldest < MIN_REFRESH_INTERVAL:
         return False
-    found = with_session(
-        conn, settings, profile_id, lambda: portal.fetch_slots(settings, profile_id, service, center_id, days)
-    )
+    found = with_session(conn, settings, profile_id, lambda: portal.fetch_slots(settings, profile_id, target, days))
+    save_slots(conn, target, days, found, now)
+    conn.commit()
+    return True
+
+
+def save_slots(conn: sqlite3.Connection, target: Target, days: list[date], found, now: datetime) -> None:
+    """Guarda los turnos leídos del portal (PortalSlot) como foto de esos días."""
     slots_repo.replace_days(
         conn,
-        service,
-        center_id,
+        target.offer.key,
+        target.center_id,
         days,
         (slots_repo.StoredSlot(s.day, s.time, s.activity, s.free, s.total, s.selectable) for s in found),
         now,
     )
-    conn.commit()
-    return True

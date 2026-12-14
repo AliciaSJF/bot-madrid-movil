@@ -1,16 +1,20 @@
 import sqlite3
 from datetime import datetime, timedelta
+from urllib.parse import urlencode
 
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
+from src import portal
 from src.api.app import create_app
 from src.config import Settings
+from src.db import catalog as catalog_repo
 from src.db import centers as centers_repo
 from src.db import crypto
 from src.db import slots as slots_repo
 from src.db.database import connect, db_path
+from src.offers import Offer
 
 HOUSE_PASSWORD = "casa-segura-123"
 PORTAL_PASSWORD = "portal-secreto-456"
@@ -46,45 +50,50 @@ def create_profile(client, name="Alicia"):
 
 
 CHOPERA = 30
+SALA = Offer("uso_libre", "", "Sala multitrabajo")
+PILATES = Offer("clases", "Actividades en sala", "Pilates")
 
 
 def seed_centers(settings):
-    """Lista de centros como si se hubiera actualizado desde el portal."""
+    """Centros y lo que ofrece La Chopera, como si se hubieran traído del portal."""
     conn = connect(settings.data_dir)
-    centers_repo.replace_service_centers(
-        conn, "multitrabajo", [(CHOPERA, "La Chopera", "Paseo de Fernán Núñez, 3"), (1, "Aluche", "Av. de las Águilas, 14")]
-    )
-    centers_repo.replace_service_centers(conn, "piscina", [(1, "Aluche", "Av. de las Águilas, 14")])
+    centers_repo.upsert_centers(conn, [(CHOPERA, "La Chopera"), (1, "Aluche")])
+    catalog_repo.replace_catalog(conn, CHOPERA, [PILATES, SALA], datetime.now(settings.zone))
     conn.commit()
     conn.close()
 
 
-def seed_slot(settings, day, at="19:00", free=3, total=10, service="multitrabajo", center_id=CHOPERA):
+def seed_slot(settings, day, at="19:00", free=3, total=10, offer=SALA, center_id=CHOPERA, activity="SALA"):
     """Turno guardado como si se hubiera consultado en el portal."""
     from datetime import time
 
     conn = connect(settings.data_dir)
     slots_repo.replace_days(
-        conn, service, center_id, [day],
-        [slots_repo.StoredSlot(day, time.fromisoformat(at), "SALA", free, total, free > 0)],
+        conn, offer.key, center_id, [day],
+        [slots_repo.StoredSlot(day, time.fromisoformat(at), activity, free, total, free > 0)],
         datetime.now(settings.zone),
     )
     conn.commit()
     conn.close()
 
 
-def book(client, settings, days=2, center_id=CHOPERA, service="multitrabajo", **overrides):
+def book(client, settings, days=2, center_id=CHOPERA, offer=SALA, **overrides):
     seed_centers(settings)
     day = (datetime.now(settings.zone) + timedelta(days=days)).date()
-    seed_slot(settings, day, service=service, center_id=center_id)
+    seed_slot(settings, day, offer=offer, center_id=center_id)
     data = {
+        "o": offer.key,
         "slot_date": day.isoformat(),
         "slot_time": "19:00",
         "mode": "reservar",
         "on_free": "reservar",
         "activity": "SALA",
     } | overrides
-    return client.post(f"/reservar/{service}/{center_id}/programar", data=data)
+    return client.post(f"/reservar/c/{center_id}/programar", data=data)
+
+
+def slots_url(center_id, offer, day=None):
+    return f"/reservar/c/{center_id}/turnos?" + urlencode({"o": offer.key} | ({"dia": day.isoformat()} if day else {}))
 
 
 def test_first_visit_asks_to_create_house_password(client):
@@ -203,8 +212,8 @@ def test_all_screens_render(client, settings):
     book(client, settings)
     day = (datetime.now(settings.zone) + timedelta(days=2)).date().isoformat()
     for url in (
-        "/perfiles", "/perfil", "/reservar", "/reservar/multitrabajo", f"/reservar/multitrabajo/{CHOPERA}",
-        f"/reservar/multitrabajo/{CHOPERA}/programar?dia={day}&hora=19:00&actividad=SALA", "/reservas",
+        "/perfiles", "/perfil", "/reservar/centros", f"/reservar/c/{CHOPERA}", slots_url(CHOPERA, SALA),
+        f"/reservar/c/{CHOPERA}/programar?o={SALA.key}&dia={day}&hora=19:00&actividad=SALA", "/reservas",
     ):
         assert client.get(url).status_code == 200, url
 
@@ -230,36 +239,86 @@ def test_account_page_and_connection_check(client, monkeypatch):
     assert "Conectada" in page and "Conexión correcta" in page
 
 
-def test_center_list_is_per_service_with_favorites_first(client, settings):
+def test_reservar_opens_the_home_center_or_the_list(client, settings):
+    setup_house(client)
+    create_profile(client)
+    assert client.get("/reservar").headers["location"] == "/reservar/centros"
+    seed_centers(settings)
+    client.post(f"/favoritos/{CHOPERA}", data={"favorite": "true"})
+    assert client.get("/reservar").headers["location"] == f"/reservar/c/{CHOPERA}"  # el primer favorito
+    client.post("/reservar/c/1/principal")
+    assert client.get("/reservar").headers["location"] == "/reservar/c/1"
+    assert "Tu centro principal" in client.get("/reservar/centros").text
+
+
+def test_center_list_has_favorites_first(client, settings):
     setup_house(client)
     create_profile(client)
     seed_centers(settings)
 
-    page = client.get("/reservar/multitrabajo").text
+    page = client.get("/reservar/centros").text
     assert page.index("Aluche") < page.index("La Chopera")  # por nombre
-    assert "La Chopera" not in client.get("/reservar/piscina").text  # no tiene nado libre
-
     r = client.post(f"/favoritos/{CHOPERA}", data={"favorite": "true"}, headers={"X-Requested-With": "fetch"})
     assert r.status_code == 204
-    page = client.get("/reservar/multitrabajo").text
+    page = client.get("/reservar/centros").text
     assert page.index("La Chopera") < page.index("Aluche")  # favoritos primero
+    assert f'href="/reservar/c/{CHOPERA}"' in page
 
 
-def test_center_not_offering_service_goes_back_to_list(client, settings):
+def test_center_page_groups_classes_and_free_use(client, settings):
     setup_house(client)
     create_profile(client)
-    r = book(client, settings, center_id=CHOPERA, service="piscina")
-    assert r.headers["location"] == "/reservar/piscina"
+    seed_centers(settings)
+    page = client.get(f"/reservar/c/{CHOPERA}").text
+    assert page.index("Clases abiertas") < page.index("Actividades en sala") < page.index("Pilates")
+    assert page.index("Pilates") < page.index("Uso libre") < page.index("Sala multitrabajo")
+    assert "turnos?o=clases%7CActividades%20en%20sala%7CPilates" in page
+    assert "Tus atajos" not in page and "Pulsa la estrella" in page
 
 
-def test_unknown_service_is_rejected(client):
+def test_shortcuts_show_on_top_of_the_center(client, settings):
     setup_house(client)
     create_profile(client)
-    assert client.get("/reservar/padel").status_code == 422
+    seed_centers(settings)
+    r = client.post(f"/reservar/c/{CHOPERA}/atajo", data={"o": PILATES.key, "on": "true"},
+                    headers={"X-Requested-With": "fetch"})
+    assert r.status_code == 204
+    page = client.get(f"/reservar/c/{CHOPERA}").text
+    assert page.index("Tus atajos") < page.index("Pilates") < page.index("Clases abiertas")
+    # Una oferta que no está en el catálogo del centro no se guarda
+    client.post(f"/reservar/c/{CHOPERA}/atajo", data={"o": "clases||Yoga", "on": "true"})
+    assert "Yoga" not in client.get(f"/reservar/c/{CHOPERA}").text
+
+
+def test_center_without_catalog_asks_to_bring_it(client, settings, monkeypatch):
+    from src.api.routers import booking
+
+    setup_house(client)
+    create_profile(client)
+    seed_centers(settings)
+    page = client.get("/reservar/c/1").text
+    assert "Traer actividades" in page
+
+    def failing(*_args):
+        raise portal.PortalError("Problema de red al abrir el portal (ERR_X).")
+
+    monkeypatch.setattr(booking.core_catalog, "refresh_catalog", failing)
+    assert client.post("/reservar/c/1/actualizar").headers["location"] == "/reservar/c/1"
+    assert "No se pudo actualizar" in client.get("/reservar/c/1").text
+
+
+def test_unknown_center_or_offer_goes_back(client, settings):
+    setup_house(client)
+    create_profile(client)
+    seed_centers(settings)
+    assert client.get("/reservar/c/999").headers["location"] == "/reservar/centros"
+    assert client.get(f"/reservar/c/{CHOPERA}/turnos?o=clases||Yoga").headers["location"] == f"/reservar/c/{CHOPERA}"
+    assert client.get(f"/reservar/c/{CHOPERA}/turnos?o=basura").headers["location"] == f"/reservar/c/{CHOPERA}"
+    r = book(client, settings, offer=Offer("clases", "", "Padel"))
+    assert r.headers["location"] == f"/reservar/c/{CHOPERA}"
 
 
 def test_refresh_centers_shows_portal_error(client, monkeypatch):
-    from src import portal
     from src.api.routers import booking
 
     setup_house(client)
@@ -268,29 +327,32 @@ def test_refresh_centers_shows_portal_error(client, monkeypatch):
     def failing(*_args):
         raise portal.PortalError("Problema de red al abrir el portal (ERR_X).")
 
-    monkeypatch.setattr(booking, "refresh_centers", failing)
-    r = client.post("/reservar/multitrabajo/actualizar")
-    assert r.headers["location"] == "/reservar/multitrabajo"
-    assert "No se pudo actualizar" in client.get("/reservar/multitrabajo").text
+    monkeypatch.setattr(booking.core_catalog, "refresh_centers", failing)
+    r = client.post("/reservar/centros/actualizar")
+    assert r.headers["location"] == "/reservar/centros"
+    assert "No se pudo actualizar" in client.get("/reservar/centros").text
 
 
 def test_slots_page_shows_status_and_links(client, settings):
+    from datetime import time
+
     setup_house(client)
     create_profile(client)
     seed_centers(settings)
-    from datetime import time
-
     day = (datetime.now(settings.zone) + timedelta(days=1)).date()
     conn = connect(settings.data_dir)
-    slots_repo.replace_days(conn, "multitrabajo", CHOPERA, [day], [
+    slots_repo.replace_days(conn, SALA.key, CHOPERA, [day], [
         slots_repo.StoredSlot(day, time(19), "SALA", 0, 10, False),
         slots_repo.StoredSlot(day, time(20), "SALA", 4, 10, True),
     ], datetime.now(settings.zone))
     conn.commit(); conn.close()
 
-    page = client.get(f"/reservar/multitrabajo/{CHOPERA}?dia={day.isoformat()}").text
+    page = client.get(slots_url(CHOPERA, SALA, day)).text
     assert "Completo" in page and "4</strong>/10 libres" in page
-    assert f"programar?dia={day.isoformat()}&amp;hora=20:00&amp;actividad=SALA" in page
+    assert (f"programar?o=uso_libre%7C%7CSala%20multitrabajo&amp;dia={day.isoformat()}&amp;hora=20:00"
+            "&amp;actividad=SALA") in page
+    # Los turnos de otra oferta del mismo centro no se mezclan
+    assert "libres" not in client.get(slots_url(CHOPERA, PILATES, day)).text
 
 
 def test_full_slot_offers_observe_first(client, settings):
@@ -301,11 +363,11 @@ def test_full_slot_offers_observe_first(client, settings):
     seed_centers(settings)
     day = (datetime.now(settings.zone) + timedelta(days=1)).date()
     conn = connect(settings.data_dir)
-    slots_repo.replace_days(conn, "multitrabajo", CHOPERA, [day], [slots_repo.StoredSlot(day, time(19), "SALA", 0, 10, False)],
+    slots_repo.replace_days(conn, SALA.key, CHOPERA, [day], [slots_repo.StoredSlot(day, time(19), "SALA", 0, 10, False)],
                             datetime.now(settings.zone))
     conn.commit(); conn.close()
 
-    page = client.get(f"/reservar/multitrabajo/{CHOPERA}/programar?dia={day.isoformat()}&hora=19:00&actividad=SALA").text
+    page = client.get(f"/reservar/c/{CHOPERA}/programar?o={SALA.key}&dia={day.isoformat()}&hora=19:00&actividad=SALA").text
     assert page.index('value="observar"') < page.index('value="reservar"')
     assert 'value="observar" checked' in page
 
@@ -314,8 +376,21 @@ def test_unknown_slot_goes_back_to_week(client, settings):
     setup_house(client)
     create_profile(client)
     seed_centers(settings)
-    r = client.get(f"/reservar/multitrabajo/{CHOPERA}/programar?dia=2030-01-01&hora=19:00")
-    assert r.headers["location"].startswith(f"/reservar/multitrabajo/{CHOPERA}")
+    r = client.get(f"/reservar/c/{CHOPERA}/programar?o={SALA.key}&dia=2030-01-01&hora=19:00")
+    assert r.headers["location"].startswith(f"/reservar/c/{CHOPERA}/turnos?o=")
+
+
+def test_class_booking_is_stored_with_its_offer(client, settings):
+    setup_house(client)
+    create_profile(client)
+    r = book(client, settings, offer=PILATES, mode="observar")
+    assert r.headers["location"] == "/reservas"
+    conn = connect(settings.data_dir)
+    (offer,) = conn.execute("SELECT offer FROM jobs").fetchone()
+    conn.close()
+    assert offer == PILATES.key
+    page = client.get("/reservas").text
+    assert "Pilates" in page and "La Chopera" in page
 
 
 def test_pwa_files_are_served(client):
@@ -363,9 +438,9 @@ def test_profile_asks_for_the_madrid_movil_email(client):
 def test_center_list_explains_the_first_sync(client, settings):
     setup_house(client)
     create_profile(client)
-    page = client.get("/reservar/multitrabajo").text
+    page = client.get("/reservar/centros").text
     assert "Sincronizar con el portal" in page and "solo hace falta una vez" in page
     seed_centers(settings)
-    page = client.get("/reservar/multitrabajo").text
+    page = client.get("/reservar/centros").text
     assert "Sincronizar con el portal" not in page
     assert 'class="icon-btn refresh-btn"' in page and page.index("refresh-btn") < page.index("center-list")

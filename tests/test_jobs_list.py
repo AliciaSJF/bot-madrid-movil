@@ -13,8 +13,10 @@ from src.db import centers as centers_repo
 from src.db import crypto
 from src.db import jobs as jobs_repo
 from src.db import profiles as profiles_repo
+from src.offers import Offer
 from src.db.database import connect, init_db
 
+SALA = Offer("uso_libre", "", "Sala multitrabajo")
 MADRID = ZoneInfo("Europe/Madrid")
 
 
@@ -25,7 +27,7 @@ def settings(tmp_path):
     conn = connect(s.data_dir)
     for name in ("Alicia", "Novio"):
         profiles_repo.create_profile(conn, name, "#0f766e", f"{name}@example.com", crypto.encrypt(s, "x"))
-    centers_repo.replace_service_centers(conn, "multitrabajo", [(58, "Daoíz y Velarde", "")])
+    centers_repo.upsert_centers(conn, [(58, "Daoíz y Velarde")])
     conn.commit()
     conn.close()
     return s
@@ -34,7 +36,7 @@ def settings(tmp_path):
 def add(settings, hours, status="pendiente", dry_run=False, profile_id=1, mode="reservar"):
     conn = connect(settings.data_dir)
     slot = (datetime.now(MADRID) + timedelta(hours=hours)).replace(second=0, microsecond=0)
-    job_id = jobs_repo.create_job(conn, profile_id, 58, "Daoíz y Velarde", "SALA MUSCULACION", "multitrabajo",
+    job_id = jobs_repo.create_job(conn, profile_id, 58, "Daoíz y Velarde", "SALA MUSCULACION", SALA,
                                   slot, mode, None)
     if dry_run:  # programaciones antiguas del modo prueba, que ya no existe
         conn.execute("UPDATE jobs SET dry_run = 1 WHERE id = ?", (job_id,))

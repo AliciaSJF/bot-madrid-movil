@@ -2,17 +2,17 @@
 {% block title %}Reservar{% endblock %}
 {% block header %}
 <header class="topbar">
-  <a class="back" href="/reservar/{{ service }}/{{ center.portal_id }}?dia={{ slot.day.isoformat() }}" aria-label="Volver a los turnos">‹</a>
+  <a class="back" href="{{ back }}" aria-label="Volver a los turnos">‹</a>
   <h1 class="topbar-title">Reservar</h1>
   {% include "_theme_toggle.html" %}
   <a class="avatar avatar-sm" href="/perfiles" style="--c: {{ profile.color }}" aria-label="Cambiar de perfil ({{ profile.display_name }})">{{ profile.initial }}</a>
 </header>
 {% endblock %}
 {% block content %}
-<p class="step">Paso 4 de 4 · Confirmar</p>
+<p class="step">Confirmar</p>
 
 <div class="card chosen">
-  <span class="chosen-service">{{ SERVICES[service] }} · {{ center.name }}</span>
+  <span class="chosen-service">{{ offer.title }} · {{ center.name }}</span>
   <span class="chosen-center">{{ slot.day | weekday }} {{ slot.day | day_month }} · {{ slot.time.strftime("%H:%M") }}</span>
   {% if " · " in slot.activity %}<span class="center-address">{{ slot.activity | activity }}</span>{% endif %}
   {% if slot.status == "libre" %}
@@ -26,7 +26,8 @@
 
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 
-<form method="post" class="stack">
+<form method="post" action="/reservar/c/{{ center.portal_id }}/programar" class="stack">
+  <input type="hidden" name="o" value="{{ offer.key }}">
   <input type="hidden" name="slot_date" value="{{ values.slot_date }}">
   <input type="hidden" name="slot_time" value="{{ values.slot_time }}">
   <input type="hidden" name="activity" value="{{ slot.activity }}">

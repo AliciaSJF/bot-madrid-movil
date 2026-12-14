@@ -1,0 +1,101 @@
+{% extends "app_base.html" %}
+{% block title %}Centros{% endblock %}
+{% block header %}
+<header class="topbar">
+  {% if home_id %}<a class="back" href="/reservar/c/{{ home_id }}" aria-label="Volver a tu centro">‹</a>{% endif %}
+  <h1 class="topbar-title">Centros</h1>
+  {% include "_theme_toggle.html" %}
+  <a class="avatar avatar-sm" href="/perfiles" style="--c: {{ profile.color }}" aria-label="Cambiar de perfil ({{ profile.display_name }})">{{ profile.initial }}</a>
+</header>
+{% endblock %}
+{% block content %}
+<p class="step">Elige el centro deportivo</p>
+
+{% if centers %}
+<div class="search-row">
+  <input class="search" type="search" id="center-search" placeholder="Buscar centro" aria-label="Buscar centro" autocomplete="off">
+  <form method="post" action="/reservar/centros/actualizar" class="refresh-form">
+    <button class="icon-btn refresh-btn" type="submit" aria-label="Actualizar la lista desde el portal"
+            title="Actualizar la lista desde el portal{% if updated_at %} (actualizada {{ updated_at | slot }}){% endif %}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
+    </button>
+  </form>
+</div>
+<p class="hint refresh-status" id="refresh-status" hidden>Consultando el portal… (unos 10 segundos)</p>
+
+<ul class="center-list" id="center-list">
+  {% for c in centers %}
+  <li class="center" data-search="{{ (c.name ~ ' ' ~ c.address) | lower }}">
+    <a class="center-link" href="/reservar/c/{{ c.portal_id }}">
+      <span class="center-name">{{ c.name }}</span>
+      {% if c.portal_id == home_id %}<span class="center-address">Tu centro principal</span>
+      {% elif c.address %}<span class="center-address">{{ c.address }}</span>{% endif %}
+    </a>
+    <form method="post" action="/favoritos/{{ c.portal_id }}" class="fav-form">
+      <input type="hidden" name="favorite" value="{{ 'false' if c.is_favorite else 'true' }}">
+      <input type="hidden" name="next" value="/reservar/centros">
+      <button class="fav" type="submit" aria-pressed="{{ 'true' if c.is_favorite else 'false' }}" aria-label="Favorito: {{ c.name }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>
+      </button>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+<p class="empty" id="no-results" hidden>Ningún centro coincide.</p>
+{% else %}
+<section class="card first-sync">
+  <h2 class="section-title">Primero, trae los centros</h2>
+  <p>La primera vez hay que sincronizar con el portal la lista de centros deportivos municipales.
+     Tarda unos 10 segundos y solo hace falta una vez: después se actualiza sola cada día.</p>
+  <form method="post" action="/reservar/centros/actualizar" class="refresh-form">
+    <button class="btn btn-primary" type="submit">Sincronizar con el portal</button>
+  </form>
+  <p class="hint refresh-status" id="refresh-status" hidden>Consultando el portal… (unos 10 segundos)</p>
+</section>
+{% endif %}
+
+<script>
+  // Actualizar desde el portal: la rueda gira (o el botón se bloquea) mientras se consulta
+  document.querySelectorAll(".refresh-form").forEach((form) => {
+    form.addEventListener("submit", () => {
+      const button = form.querySelector("button");
+      button.disabled = true;
+      button.classList.add("is-spinning");
+      if (!button.classList.contains("icon-btn")) button.textContent = "Sincronizando…";
+      document.getElementById("refresh-status").hidden = false;
+    });
+  });
+
+  // Buscar sin tildes ni mayúsculas
+  const norm = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const search = document.getElementById("center-search");
+  if (search) {
+    const items = [...document.querySelectorAll("#center-list .center")];
+    items.forEach((li) => (li.dataset.search = norm(li.dataset.search)));
+    search.addEventListener("input", () => {
+      const q = norm(search.value.trim());
+      let shown = 0;
+      items.forEach((li) => {
+        const hit = li.dataset.search.includes(q);
+        li.hidden = !hit;
+        shown += hit;
+      });
+      document.getElementById("no-results").hidden = shown > 0;
+    });
+  }
+
+  // Favorito sin recargar la página
+  document.querySelectorAll(".fav-form").forEach((form) => {
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = form.querySelector(".fav");
+      const input = form.querySelector("[name=favorite]");
+      const res = await fetch(form.action, { method: "POST", body: new FormData(form), headers: { "X-Requested-With": "fetch" } });
+      if (!res.ok) return form.submit();
+      const nowFavorite = input.value === "true";
+      button.setAttribute("aria-pressed", String(nowFavorite));
+      input.value = String(!nowFavorite);
+    });
+  });
+</script>
+{% endblock %}

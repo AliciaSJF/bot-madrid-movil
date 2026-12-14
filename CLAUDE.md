@@ -14,7 +14,7 @@ Contexto para Claude Code. Léelo entero antes de tocar código. Si algo de aqu�
 | 5–8. Reserva en la apertura, reintentos, monedero, vigilancia y avisos con botón «Observar» | ✅ compra real verificada el 30/09 (y anulada); falta probar una apertura real con compra |
 | 9–10. Front con turnos reales, Telegram | ✅ hecho |
 | 11. Docker | ✅ desplegado en el homelab (14/12), ver «Despliegue» |
-| 12. Flujo por centro (Centro → clases abiertas / uso libre → actividad), clases como Pilates | 🔜 portal explorado el 14/12; falta código |
+| 12. Flujo por centro (Centro → clases abiertas / uso libre → actividad), clases como Pilates | ✅ código y navegación probados contra el portal (solo lectura, 14/12); falta una reserva real de una clase |
 
 ## 1. Qué es y para qué
 
@@ -64,7 +64,7 @@ La mayoría de las veces se usará desde el móvil; el ordenador es secundario.
 2. Crear un job eligiendo:
    - usuario
    - polideportivo
-   - tipo de servicio: sala multitrabajo o piscina (nado libre)
+   - qué reservar en ese centro: una clase abierta (p. ej. Pilates) o una entrada de uso libre (sala multitrabajo, piscina…)
    - fecha y hora del turno
    - modo: `reservar` u `observar` (ver punto 3)
 3. Dos modos independientes. Observar es una opción por derecho propio, no solo un plan B de reservar:
@@ -137,6 +137,11 @@ Esto es lo observado hasta ahora. Se irá ampliando; marca como **verificado** l
 - **Apertura de las clases: coherente con 49 h.** Lunes 14/12 a las 15:09: Pilates mar 15:45 4/20 y Baloncesto mar 19:00 15/16 (ya abiertos); Pilates mié 19:00 20/20, Baloncesto mié 19:00 16/16 y Sala mié 17:15 30/30 (a más de 49 h: sin abrir). Sala mié 14:15 ya tenía reservas (27/30).
 - Sin verificar (hace falta una reserva real que pida el usuario): que pulsar la hora de una clase lleve al mismo `CarritoConfirmar`, su precio, y si el abono de uso libre cubre las clases o se pagan con monedero.
 - Capturas en `/srv/docker/volumes/bot-madrid-movil/capturas/20261214-14*` (con datos personales: no son fixtures).
+- **Cómo lo usa el bot (verificado 14/12 contra el portal, solo lectura):**
+  - Centros: la Home no pone id en las tarjetas, pero su script las enlaza con `{ facility_code: '2', facility_name: 'La Fundi' }`: se leen de ahí (71 centros; el `facility_code` es el mismo número que en la lista antigua por servicio). Se pulsa el centro por su nombre.
+  - Página del centro (`#ContentFixedSection_uCentro_uSecciones_divSections`): `section.navigation-section` con `h2.navigation-section-title` y tarjetas. El script enlaza cada tarjeta con `menu_code`/`menu_title` y `…SelectSubmenu` (categoría) o `…SelectMenu` (lleva a otra página): así se sabe qué abrir. Se ignoran las tarjetas globales «Oferta de …» y las secciones que no son clases abiertas ni uso libre.
+  - Dentro de una categoría: `.cronos-nav-btn-title` = nombre de la categoría y `.cronos-nav-btn .cronos-btn` = volver (funciona; si fallara se entra de nuevo desde la Home).
+  - La Fundi: 19 ofertas en 4 s (13 en Actividades en sala, Cubo Gym directa, Pickleball y Tenis acondicionamiento, Marcha nórdica, Baloncesto acondicionamiento, Sala multitrabajo). Leer 3 días de Pilates + Baloncesto + Sala: 16 s.
 
 ### Lista de polideportivos de un servicio (verificado 2026-09-30)
 
@@ -205,7 +210,7 @@ Esto es lo observado hasta ahora. Se irá ampliando; marca como **verificado** l
 - El portal tarda 3–10 s en servir una página entera; a veces más (timeout de navegación a 45 s).
 - No se descargan imágenes, vídeos ni fuentes (`context.route`), y hay un solo navegador a la vez en el proceso (`_BROWSER_LOCK`).
 - Varios centros en una visita (`fetch_slots_many`): ~10 s por centro con la semana entera.
-- **Precarga** (`src/core/prefetch.py`) al elegir perfil, al probar la conexión con éxito y al abrir "Reservar": lista de centros si tiene >1 día y turnos de la semana de los **favoritos** del perfil si tienen >10 min. Solo si el perfil tiene la conexión en estado `ok` (tras un login rechazado no reintenta sola). Un hilo, una precarga pendiente por perfil.
+- **Precarga** (`src/core/prefetch.py`) al elegir perfil, al probar la conexión con éxito y al abrir "Reservar": lista de centros si tiene >1 día, catálogo del **centro principal** si tiene >1 día y turnos de la semana de los **atajos** del perfil si tienen >10 min. Solo si el perfil tiene la conexión en estado `ok` (tras un login rechazado no reintenta sola). Un hilo, una precarga pendiente por perfil.
 - Los tests nunca tocan el portal real: `tests/conftest.py` apaga la precarga y hace fallar cualquier `open_context`.
 
 ### Reglas de negocio (fuentes: madrid.es y sede electrónica)
@@ -234,7 +239,10 @@ Esto es lo observado hasta ahora. Se irá ampliando; marca como **verificado** l
   - La contraseña de casa se crea en la primera visita (`/configurar`), se guarda con scrypt de la stdlib y la sesión es una cookie firmada de 60 días. El secreto de la cookie se genera solo y se guarda en la tabla `app_settings`.
   - SQLite con `sqlite3` de la stdlib (sin ORM), esquema en `src/db/database.py`.
   - PWA: `manifest.webmanifest` y `sw.js` servidos desde la raíz; el service worker no cachea nada a propósito.
-  - "Reservar" en cuatro pasos: servicio → polideportivo (lista guardada en la BD, buscador sin tildes, favoritos arriba) → semana con turnos y plazas (foto guardada en `slots`, compartida entre perfiles, se refresca sola si tiene >10 min y como mucho una vez por minuto) → confirmar reservar u observar. La lista se trae del portal con "Actualizar desde el portal" (tablas `centers`, `center_services`, `favorites`).
+  - "Reservar" (14/12), como el portal: `/reservar` abre el **centro principal** del perfil (el elegido o, si no, el primer favorito) con sus **atajos** arriba (estrella en cada actividad) y debajo «Clases abiertas» (categorías plegables con `<details>`) y «Uso libre» → semana con turnos y plazas (foto en `slots`, compartida entre perfiles, se refresca sola si tiene >10 min) → confirmar reservar u observar. Atajo → turno → confirmar = 3 toques. «Cambiar centro» lleva a la lista (buscador sin tildes, favoritos arriba). Centros y catálogo se traen del portal con «Actualizar» (tablas `centers`, `catalog`, `catalog_fetches`, `shortcuts`, `favorites`; `profiles.home_center_id`).
+  - Lo que se reserva es una **oferta** (`src/offers.py`): `Offer(sección, categoría, tarjeta)`, guardada como texto `"clases|Actividades en sala|Pilates"` en `jobs.offer`, `slots.offer` y `catalog.offer`. `Target(centro, nombre, oferta)` es lo que abre el portal (`src/portal/catalog.py: open_target`). Sustituye al servicio fijo (`multitrabajo`/`piscina`).
+  - BD versionada con `PRAGMA user_version` (`src/db/database.py`). Versión 1: `jobs` reconstruida sin el CHECK de servicio (los jobs viejos pasan a `uso_libre||Sala multitrabajo` / `uso_libre||Nado libre en piscina cubierta`; este título en la página de un centro con piscina está SIN VERIFICAR), caché de turnos borrada, `center_services` eliminada.
+  - Anular desde la app solo para uso libre: no sabemos dónde aparecen las clases en *Mi cuenta*.
 - **Estructura de `src/api/`:** los routers solo leen el formulario, llaman a `forms` / `db` y renderizan. La validación va en `forms.py` (se prueba sin levantar la web) y el acceso a datos en `src/db/`. Una pantalla nueva = un router nuevo registrado en `app.py`.
 - **Configuración (hito 1):** `pydantic-settings` lee `.env` / variables de entorno (`src/config.py`). Las dependencias de la web, el scheduler y Telegram se añadirán en su hito, no antes.
 
@@ -275,8 +283,9 @@ Regla clave: si el portal cambia, solo se toca `src/portal/`. El resto trabaja c
 
 - **Profile**: id, nombre visible, color, usuario del portal, contraseña del portal cifrada, `telegram_chat_id`. La sesión de Playwright va en `data/sessions/<id>.json`.
 - **Ajustes de la app**: hash de la contraseña de casa y secreto de las cookies de sesión (tabla clave-valor).
-- **Center**: nombre del polideportivo y datos para localizarlo en el portal.
-- **Job**: user, center, service (`multitrabajo` | `piscina`), fecha/hora del turno, `mode` (`reservar` | `observar`), estado (`dry_run` solo en jobs antiguos).
+- **Center**: `facility_code`, nombre (se pulsa por nombre en la Home) y dirección si se conoce.
+- **Offer** (catálogo de cada centro): sección (`clases` | `uso_libre`), categoría (o vacía) y tarjeta; atajos por perfil.
+- **Job**: user, center, offer (`sección|categoría|tarjeta`), fecha/hora del turno, `mode` (`reservar` | `observar`), estado (`dry_run` solo en jobs antiguos).
 - **BookStrategy** (solo modo `reservar`): `alt_times` (lista ordenada de horas alternativas) y `fallback_watch` (si el turno está completo en la apertura, pasar a observar).
 - **WatchConfig** (modo `observar`, o al pasar a observar desde `reservar`): `on_free` (`reservar` | `avisar`), `interval_s` (mínimo 30), `until` (hora límite), `extra_slots` (otros turnos vigilados a la vez).
 - **Attempt**: job, instante, acción, resultado, mensaje (sin datos sensibles).

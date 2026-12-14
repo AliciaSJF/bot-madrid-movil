@@ -1,4 +1,6 @@
-"""Foto guardada de los turnos (horas y plazas) de cada centro y servicio.
+"""Foto guardada de los turnos (horas y plazas) de cada oferta de cada centro.
+
+offer es la clave de la oferta (src/offers.py, Offer.key).
 
 Es compartida por todos los perfiles: si dos personas miran el mismo centro, se consulta una vez.
 """
@@ -21,7 +23,7 @@ class StoredSlot:
 
 def replace_days(
     conn: sqlite3.Connection,
-    service: str,
+    offer: str,
     center_id: int,
     days: Iterable[date],
     slots: Iterable[StoredSlot],
@@ -30,33 +32,33 @@ def replace_days(
     """Sustituye los turnos de esos días por los recién leídos y apunta cuándo se leyeron."""
     day_keys = [d.isoformat() for d in days]
     conn.executemany(
-        "DELETE FROM slots WHERE service = ? AND center_id = ? AND day = ?",
-        [(service, center_id, d) for d in day_keys],
+        "DELETE FROM slots WHERE offer = ? AND center_id = ? AND day = ?",
+        [(offer, center_id, d) for d in day_keys],
     )
     conn.executemany(
-        "INSERT OR REPLACE INTO slots (service, center_id, day, time, activity, free, total, selectable) "
+        "INSERT OR REPLACE INTO slots (offer, center_id, day, time, activity, free, total, selectable) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         [
-            (service, center_id, s.day.isoformat(), s.time.strftime("%H:%M"), s.activity, s.free, s.total, int(s.selectable))
+            (offer, center_id, s.day.isoformat(), s.time.strftime("%H:%M"), s.activity, s.free, s.total, int(s.selectable))
             for s in slots
         ],
     )
     conn.executemany(
-        "INSERT INTO slot_fetches (service, center_id, day, fetched_at) VALUES (?, ?, ?, ?) "
-        "ON CONFLICT(service, center_id, day) DO UPDATE SET fetched_at = excluded.fetched_at",
-        [(service, center_id, d, fetched_at.isoformat()) for d in day_keys],
+        "INSERT INTO slot_fetches (offer, center_id, day, fetched_at) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(offer, center_id, day) DO UPDATE SET fetched_at = excluded.fetched_at",
+        [(offer, center_id, d, fetched_at.isoformat()) for d in day_keys],
     )
 
 
-def list_slots(conn: sqlite3.Connection, service: str, center_id: int, days: Iterable[date]) -> list[StoredSlot]:
+def list_slots(conn: sqlite3.Connection, offer: str, center_id: int, days: Iterable[date]) -> list[StoredSlot]:
     day_keys = [d.isoformat() for d in days]
     if not day_keys:
         return []
     marks = ",".join("?" * len(day_keys))
     rows = conn.execute(
         f"SELECT day, time, activity, free, total, selectable FROM slots "
-        f"WHERE service = ? AND center_id = ? AND day IN ({marks}) ORDER BY day, time, activity",
-        (service, center_id, *day_keys),
+        f"WHERE offer = ? AND center_id = ? AND day IN ({marks}) ORDER BY day, time, activity",
+        (offer, center_id, *day_keys),
     ).fetchall()
     return [
         StoredSlot(
@@ -68,21 +70,21 @@ def list_slots(conn: sqlite3.Connection, service: str, center_id: int, days: Ite
 
 
 def get_slot(
-    conn: sqlite3.Connection, service: str, center_id: int, day: date, at: time, activity: str
+    conn: sqlite3.Connection, offer: str, center_id: int, day: date, at: time, activity: str
 ) -> StoredSlot | None:
-    for slot in list_slots(conn, service, center_id, [day]):
+    for slot in list_slots(conn, offer, center_id, [day]):
         if slot.time == at and slot.activity == activity:
             return slot
     return None
 
 
-def oldest_fetch(conn: sqlite3.Connection, service: str, center_id: int, days: Iterable[date]) -> datetime | None:
+def oldest_fetch(conn: sqlite3.Connection, offer: str, center_id: int, days: Iterable[date]) -> datetime | None:
     """La consulta más antigua entre esos días, o None si falta alguno por consultar."""
     day_keys = [d.isoformat() for d in days]
     marks = ",".join("?" * len(day_keys))
     rows = conn.execute(
-        f"SELECT fetched_at FROM slot_fetches WHERE service = ? AND center_id = ? AND day IN ({marks})",
-        (service, center_id, *day_keys),
+        f"SELECT fetched_at FROM slot_fetches WHERE offer = ? AND center_id = ? AND day IN ({marks})",
+        (offer, center_id, *day_keys),
     ).fetchall()
     if len(rows) < len(day_keys):
         return None

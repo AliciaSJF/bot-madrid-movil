@@ -17,11 +17,13 @@ from src.db import crypto
 from src.db import jobs as jobs_repo
 from src.db import profiles as profiles_repo
 from src.db import slots as slots_repo
+from src.offers import Offer
 from src.db.database import connect, init_db
 from src.notify.telegram import CallbackQuery
 from src.portal.booking import AddOutcome, BookingSession, Cart, ConfirmResult, SlotState, classify_confirmation, parse_money, spanish_date
 from src.worker.scheduler import Worker
 
+POOL = Offer("uso_libre", "", "Nado libre en piscina cubierta")
 MADRID = ZoneInfo("Europe/Madrid")
 SLOT = datetime(2037, 10, 3, 19, 0, tzinfo=MADRID)  # sábado, en el futuro: _finish compara con la hora real
 OPENS = SLOT - timedelta(hours=49)  # 1 oct 18:00
@@ -72,13 +74,13 @@ class FakeSession:
         assert password == "clave-portal"
         return False
 
-    def prepare(self, service, center_id, day):
+    def prepare(self, target, day):
         self.prepared_at = self.clock.now()
 
     def server_clock_offset(self):
         return 0.3
 
-    def recover(self, service, center_id, day):
+    def recover(self, target, day):
         self.recoveries = getattr(self, "recoveries", 0) + 1
         self.clock.t += timedelta(seconds=5)
 
@@ -122,7 +124,7 @@ def settings(tmp_path):
     conn = connect(s.data_dir)
     profiles_repo.create_profile(conn, "Alicia", "#0f766e", "a@example.com", crypto.encrypt(s, "clave-portal"))
     profiles_repo.set_telegram_chat(conn, 1, 111)
-    centers_repo.replace_service_centers(conn, "piscina", [(58, "Daoíz y Velarde", "")])
+    centers_repo.upsert_centers(conn, [(58, "Daoíz y Velarde")])
     conn.commit()
     conn.close()
     return s
@@ -138,7 +140,7 @@ def sent(monkeypatch):
 
 def make_job(settings, mode="reservar", on_free=None, status=None):
     conn = connect(settings.data_dir)
-    job_id = jobs_repo.create_job(conn, 1, 58, "Daoíz y Velarde", "Nado libre · Calle central", "piscina",
+    job_id = jobs_repo.create_job(conn, 1, 58, "Daoíz y Velarde", "Nado libre · Calle central", POOL,
                                   SLOT, mode, on_free or "reservar")
     if status:
         jobs_repo.set_status(conn, job_id, status)
@@ -333,7 +335,7 @@ def test_button_from_another_chat_is_rejected(settings, monkeypatch):
 
 def seed_slot(settings, free, now):
     conn = connect(settings.data_dir)
-    slots_repo.replace_days(conn, "piscina", 58, [SLOT.date()],
+    slots_repo.replace_days(conn, POOL.key, 58, [SLOT.date()],
                             [slots_repo.StoredSlot(SLOT.date(), time(19), "Nado libre · Calle central", free, 10, free > 0)], now)
     conn.execute("UPDATE profiles SET portal_status = 'ok'")
     conn.commit()
@@ -458,7 +460,7 @@ def test_two_bookings_at_the_same_opening_run_in_parallel(settings, monkeypatch)
     profiles_repo.create_profile(conn, "Novio", "#1d4ed8", "b@example.com", crypto.encrypt(settings, "x"))
     conn.commit()
     for pid in (1, 2):
-        jobs_repo.create_job(conn, pid, 58, "Daoíz y Velarde", "Nado libre · Calle central", "piscina", SLOT, "reservar", None)
+        jobs_repo.create_job(conn, pid, 58, "Daoíz y Velarde", "Nado libre · Calle central", POOL, SLOT, "reservar", None)
     conn.commit()
     conn.close()
 
@@ -529,7 +531,7 @@ def test_preparation_is_retried_if_portal_is_slow(settings, sent):
     clock = FakeClock(OPENS - timedelta(seconds=60))
 
     class SlowPrepare(FakeSession):
-        def prepare(self, service, center_id, day):
+        def prepare(self, target, day):
             self.prepare_calls = getattr(self, "prepare_calls", 0) + 1
             self.clock.t += timedelta(seconds=20)
             if self.prepare_calls == 1:
@@ -729,7 +731,7 @@ def test_one_booking_at_a_time_per_profile(settings, sent, monkeypatch, profiles
 
     conn = connect(settings.data_dir)
     profiles_repo.create_profile(conn, "Novio", "#1d4ed8", "b@example.com", crypto.encrypt(settings, "clave-portal"))
-    ids = [jobs_repo.create_job(conn, pid, 58, "Daoíz y Velarde", "Nado libre · Calle central", "piscina",
+    ids = [jobs_repo.create_job(conn, pid, 58, "Daoíz y Velarde", "Nado libre · Calle central", POOL,
                                 SLOT, "reservar", None) for pid in profiles]
     conn.commit()
     conn.close()

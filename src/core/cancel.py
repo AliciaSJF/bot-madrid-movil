@@ -21,7 +21,8 @@ class CancelOutcome:
 
 
 def can_cancel(job: jobs_repo.Job, now: datetime) -> bool:
-    return job.status in CANCELLABLE and job.slot_at > now
+    # Solo uso libre: es lo único cuya ficha en «Mi cuenta» conocemos (las clases, sin verificar)
+    return job.status in CANCELLABLE and job.slot_at > now and job.offer.section == "uso_libre"
 
 
 def cancel_booking(conn: sqlite3.Connection, settings: Settings, job_id: int, profile_id: int) -> CancelOutcome:

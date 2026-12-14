@@ -2,7 +2,7 @@
 
 Cada pasada (la lanza el programador cada WATCH_INTERVAL):
     - como mucho settings.max_active_watches vigilancias a la vez (las más antiguas primero)
-    - una sola consulta por centro y servicio, aunque lo vigilen varios perfiles (y como mucho una por
+    - una sola consulta por centro y oferta, aunque lo vigilen varios perfiles (y como mucho una por
       minuto: la foto de turnos es compartida, ver src/core/slots.py)
     - si un turno tiene plaza: «reservar» → lanza la reserva ya; «avisar» → aviso con botón «Reservar ahora»
     - al empezar el turno, la vigilancia termina (expirado)
@@ -18,6 +18,7 @@ from src import portal
 from src.config import Settings
 from src.core import slots as core_slots
 from src.core.booking import booking_imminent, slot_label
+from src.core.catalog import target as target_of
 from src.db import jobs as jobs_repo
 from src.db import profiles as profiles_repo
 from src.db import slots as slots_repo
@@ -47,11 +48,11 @@ def watch_tick(
             jobs_repo.set_status(conn, job.id, "vigilando", "Vigilando por si se libera una plaza.")
     conn.commit()
 
-    # Una consulta por (servicio, centro), con la sesión de un perfil que esté conectado
+    # Una consulta por (oferta, centro), con la sesión de un perfil que esté conectado
     groups: dict[tuple[str, int], list[jobs_repo.Job]] = {}
     for job in watches:
-        groups.setdefault((job.service, job.center_id), []).append(job)
-    for (service, center_id), group in groups.items():
+        groups.setdefault((job.offer.key, job.center_id), []).append(job)
+    for (offer_key, center_id), group in groups.items():
         days = sorted({j.slot_at.astimezone(settings.zone).date() for j in group})
         profile_id = next(
             (j.profile_id for j in group if profiles_repo.get_profile(conn, j.profile_id).portal_status == "ok"),
@@ -60,14 +61,15 @@ def watch_tick(
         if profile_id is None:
             continue
         try:
-            core_slots.refresh_slots(conn, settings, profile_id, service, center_id, days, now)
+            target = target_of(conn, center_id, group[0].offer, group[0].center)
+            core_slots.refresh_slots(conn, settings, profile_id, target, days, now)
         except portal.PortalError as exc:
-            log.warning("Vigilancia de %s/%s sin datos: %s", service, center_id, exc)
+            log.warning("Vigilancia de %s/%s sin datos: %s", offer_key, center_id, exc)
             continue
 
         for job in group:
             start = job.slot_at.astimezone(settings.zone)
-            stored = slots_repo.get_slot(conn, service, center_id, start.date(), start.time(), job.activity)
+            stored = slots_repo.get_slot(conn, offer_key, center_id, start.date(), start.time(), job.activity)
             if stored is None:
                 continue
             if core_slots.classify(stored, now, settings.zone).status != "libre":

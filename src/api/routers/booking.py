@@ -1,16 +1,23 @@
-"""Pantalla "Reservar", en cuatro pasos: servicio → polideportivo → turno → confirmar.
+"""Pantalla "Reservar", como en el portal: centro → oferta (clase o uso libre) → turno → confirmar.
 
-    /reservar                                   1. elegir servicio
-    /reservar/{service}                         2. elegir polideportivo (favoritos arriba)
-    /reservar/{service}/actualizar                 traer la lista de polideportivos del portal
-    /reservar/{service}/{center_id}?dia=…       3. semana y turnos con plazas libres
-    /reservar/{service}/{center_id}/huecos         traer los turnos de la semana del portal
-    /reservar/{service}/{center_id}/programar   4. reservar u observar ese turno
+    /reservar                               abre el centro principal del perfil (o la lista si no hay)
+    /reservar/centros                       elegir centro (favoritos arriba)
+    /reservar/centros/actualizar               traer la lista de centros del portal
+    /reservar/c/{centro}                    atajos del perfil + clases abiertas y uso libre del centro
+    /reservar/c/{centro}/actualizar            traer del portal lo que ofrece el centro
+    /reservar/c/{centro}/principal             usarlo como centro principal
+    /reservar/c/{centro}/atajo                 añadir o quitar una oferta de los atajos
+    /reservar/c/{centro}/turnos?o=…&dia=…   semana y turnos de la oferta
+    /reservar/c/{centro}/turnos/huecos         traer los turnos de la semana del portal
+    /reservar/c/{centro}/programar?o=…      reservar u observar un turno
+
+La oferta va en `o` (src/offers.py, Offer.key) y tiene que estar en el catálogo guardado del centro.
 """
 
+from dataclasses import dataclass, field
 from datetime import date, datetime, time
-from enum import StrEnum
 from typing import Annotated
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import Response
@@ -20,172 +27,281 @@ from src.api.deps import CurrentProfile, HouseConn, SettingsDep, redirect
 from src.api.forms import BookingForm
 from src.api.templating import flash, render
 from src.core import booking as core_booking
+from src.core import catalog as core_catalog
 from src.core import slots as core_slots
-from src.core.centers import refresh_centers
 from src.core.prefetch import schedule_prefetch
+from src.db import catalog as catalog_repo
 from src.db import centers as centers_repo
 from src.db import jobs as jobs_repo
 from src.db import slots as slots_repo
+from src.offers import SECTION_LABELS, SECTIONS, Offer
 from src.worker.scheduler import current_worker
 
 router = APIRouter(prefix="/reservar")
 
 
-class Service(StrEnum):
-    multitrabajo = "multitrabajo"
-    piscina = "piscina"
+def _is_fetch(request: Request) -> bool:
+    return request.headers.get("x-requested-with") == "fetch"
 
 
-# --- 1: servicio -------------------------------------------------------------
+# --- inicio y centros ----------------------------------------------------------------
 
 @router.get("")
-def pick_service(request: Request, profile: CurrentProfile, settings: SettingsDep) -> Response:
-    # Mientras eliges servicio y centro, se van trayendo los huecos de tus favoritos
+def start(conn: HouseConn, profile: CurrentProfile, settings: SettingsDep) -> Response:
+    # Mientras se elige, se van trayendo los turnos de los atajos del perfil
     if profile.portal_status == "ok":
         schedule_prefetch(settings, profile.id)
-    return render(request, "book_service.html", profile=profile, nav="reservar")
+    home = centers_repo.home_center(conn, profile.id)
+    return redirect(f"/reservar/c/{home.portal_id}" if home else "/reservar/centros")
 
 
-# --- 2: polideportivo --------------------------------------------------------
+@router.get("/centros")
+def pick_center(request: Request, conn: HouseConn, profile: CurrentProfile) -> Response:
+    home = centers_repo.home_center(conn, profile.id)
+    return render(
+        request,
+        "book_centers.html",
+        profile=profile,
+        nav="reservar",
+        centers=centers_repo.list_centers(conn, profile.id),
+        home_id=home.portal_id if home else None,
+        updated_at=centers_repo.last_updated(conn),
+    )
 
-@router.get("/{service}")
-def pick_center(request: Request, conn: HouseConn, profile: CurrentProfile, service: Service) -> Response:
+
+@router.post("/centros/actualizar")
+def refresh_center_list(request: Request, conn: HouseConn, profile: CurrentProfile, settings: SettingsDep) -> Response:
+    # Síncrono a propósito: abre el navegador, lee la Home y lo cierra (unos 10 s)
+    try:
+        count = core_catalog.refresh_centers(conn, settings, profile.id)
+        flash(request, f"Lista actualizada: {count} centros.")
+    except portal.PortalError as exc:
+        flash(request, f"No se pudo actualizar: {exc}")
+    return redirect("/reservar/centros")
+
+
+# --- un centro: atajos y catálogo ----------------------------------------------------------
+
+@dataclass
+class SectionView:
+    key: str
+    label: str
+    direct: list[Offer] = field(default_factory=list)  # tarjetas que llevan directas a los turnos
+    categories: dict[str, list[Offer]] = field(default_factory=dict)  # categoría → actividades
+
+    @property
+    def empty(self) -> bool:
+        return not self.direct and not self.categories
+
+
+def group_catalog(offers: list[Offer]) -> list[SectionView]:
+    sections = {key: SectionView(key, SECTION_LABELS[key]) for key in SECTIONS}
+    for offer in offers:
+        view = sections[offer.section]
+        if offer.category:
+            view.categories.setdefault(offer.category, []).append(offer)
+        else:
+            view.direct.append(offer)
+    return [s for s in sections.values() if not s.empty]
+
+
+@router.get("/c/{center_id:int}")
+def center_page(request: Request, conn: HouseConn, profile: CurrentProfile, center_id: int) -> Response:
+    center = centers_repo.get_center(conn, center_id)
+    if center is None:
+        return redirect("/reservar/centros")
+    offers = catalog_repo.list_catalog(conn, center_id)
+    shortcuts = [o for _, o in catalog_repo.list_shortcuts(conn, profile.id, center_id)]
+    home = centers_repo.home_center(conn, profile.id)
     return render(
         request,
         "book_center.html",
         profile=profile,
         nav="reservar",
-        service=service.value,
-        centers=centers_repo.list_centers(conn, service, profile.id),
-        updated_at=centers_repo.last_updated(conn, service),
+        center=center,
+        is_home=home is not None and home.portal_id == center_id,
+        shortcuts=[o for o in shortcuts if o in offers] if offers else shortcuts,
+        shortcut_keys={o.key for o in shortcuts},
+        sections=group_catalog(offers),
+        fetched_at=catalog_repo.fetched_at(conn, center_id),
     )
 
 
-@router.post("/{service}/actualizar")
-def refresh_center_list(
-    request: Request, conn: HouseConn, profile: CurrentProfile, settings: SettingsDep, service: Service
+@router.post("/c/{center_id:int}/actualizar")
+def refresh_catalog(
+    request: Request, conn: HouseConn, profile: CurrentProfile, settings: SettingsDep, center_id: int
 ) -> Response:
-    # Síncrono a propósito: abre el navegador, lee la lista y lo cierra (10–20 s)
+    # Síncrono: abre cada categoría del centro en el portal (20–40 s)
     try:
-        count = refresh_centers(conn, settings, profile.id, service)
-        flash(request, f"Lista actualizada: {count} polideportivos.")
+        count = core_catalog.refresh_catalog(conn, settings, profile.id, center_id)
+        flash(request, f"Actividades actualizadas: {count}.")
     except portal.PortalError as exc:
         flash(request, f"No se pudo actualizar: {exc}")
-    return redirect(f"/reservar/{service}")
+    return redirect(f"/reservar/c/{center_id}")
 
 
-# --- 3: semana y turnos ------------------------------------------------------
+@router.post("/c/{center_id:int}/principal")
+def make_home(request: Request, conn: HouseConn, profile: CurrentProfile, center_id: int) -> Response:
+    center = centers_repo.get_center(conn, center_id)
+    if center is not None:
+        centers_repo.set_home_center(conn, profile.id, center_id)
+        conn.commit()
+        flash(request, f"{center.name} es ahora tu centro principal.")
+    return redirect(f"/reservar/c/{center_id}")
 
-@router.get("/{service}/{center_id:int}")
+
+@router.post("/c/{center_id:int}/atajo")
+def toggle_shortcut(
+    request: Request,
+    conn: HouseConn,
+    profile: CurrentProfile,
+    center_id: int,
+    o: Annotated[str, Form()],
+    on: Annotated[bool, Form()],
+    next: Annotated[str, Form()] = "",
+) -> Response:
+    offer = _offer(conn, center_id, o)
+    if offer is not None:
+        catalog_repo.set_shortcut(conn, profile.id, center_id, offer, on)
+        conn.commit()
+    if _is_fetch(request):
+        return Response(status_code=204)
+    return redirect(next if next.startswith("/reservar/") else f"/reservar/c/{center_id}")
+
+
+def _offer(conn, center_id: int, key: str) -> Offer | None:
+    """La oferta de la URL, solo si está en el catálogo guardado del centro."""
+    try:
+        offer = Offer.parse(key)
+    except ValueError:
+        return None
+    return offer if catalog_repo.has_offer(conn, center_id, offer) else None
+
+
+# --- semana y turnos de una oferta -------------------------------------------------------
+
+@router.get("/c/{center_id:int}/turnos")
 def pick_slot(
     request: Request,
     conn: HouseConn,
     profile: CurrentProfile,
     settings: SettingsDep,
-    service: Service,
     center_id: int,
+    o: Annotated[str, Query()] = "",
     dia: Annotated[date | None, Query()] = None,
 ) -> Response:
-    center = centers_repo.get_center(conn, center_id, service)
-    if center is None:
-        return redirect(f"/reservar/{service}")
+    center = centers_repo.get_center(conn, center_id)
+    offer = _offer(conn, center_id, o)
+    if center is None or offer is None:
+        return redirect(f"/reservar/c/{center_id}" if center else "/reservar/centros")
 
     now = datetime.now(settings.zone)
     days = core_slots.week(now.date())
     selected = dia if dia in days else days[0]
-    slots = core_slots.get_slots(conn, settings, service, center_id, days, now)
+    slots = core_slots.get_slots(conn, settings, offer, center_id, days, now)
     return render(
         request,
         "book_slots.html",
         profile=profile,
         nav="reservar",
-        service=service.value,
         center=center,
+        offer=offer,
+        is_shortcut=offer in [s for _, s in catalog_repo.list_shortcuts(conn, profile.id, center_id)],
         days=days,
         selected=selected,
         day_slots=[s for s in slots if s.day == selected],
         free_by_day={d: sum(1 for s in slots if s.day == d and s.status == "libre") for d in days},
         has_data_by_day={d: any(s.day == d for s in slots) for d in days},
-        fetched_at=slots_repo.oldest_fetch(conn, service, center_id, days),
-        stale=core_slots.needs_refresh(conn, service, center_id, days, now),
+        fetched_at=slots_repo.oldest_fetch(conn, offer.key, center_id, days),
+        stale=core_slots.needs_refresh(conn, offer, center_id, days, now),
     )
 
 
-@router.post("/{service}/{center_id:int}/huecos")
+@router.post("/c/{center_id:int}/turnos/huecos")
 def refresh_slots(
     request: Request,
     conn: HouseConn,
     profile: CurrentProfile,
     settings: SettingsDep,
-    service: Service,
     center_id: int,
+    o: Annotated[str, Form()] = "",
     dia: Annotated[str, Form()] = "",
 ) -> Response:
-    back = f"/reservar/{service}/{center_id}" + (f"?dia={dia}" if dia else "")
-    if centers_repo.get_center(conn, center_id, service) is None:
-        return redirect(f"/reservar/{service}")
+    offer = _offer(conn, center_id, o)
+    if offer is None:
+        return redirect(f"/reservar/c/{center_id}")
     now = datetime.now(settings.zone)
+    target = core_catalog.target(conn, center_id, offer)
     try:
-        core_slots.refresh_slots(conn, settings, profile.id, service, center_id, core_slots.week(now.date()), now)
+        core_slots.refresh_slots(conn, settings, profile.id, target, core_slots.week(now.date()), now)
     except portal.PortalError as exc:
         flash(request, f"No se pudieron consultar los turnos: {exc}")
     # Si la página lo pidió sola con fetch(), le basta con saber que ha terminado
-    if request.headers.get("x-requested-with") == "fetch":
+    if _is_fetch(request):
         return Response(status_code=204)
-    return redirect(back)
+    return redirect(slots_url(center_id, offer, dia))
 
 
-# --- 4: reservar u observar el turno -----------------------------------------
+def slots_url(center_id: int, offer: Offer, day: str | date = "") -> str:
+    params = {"o": offer.key} | ({"dia": str(day)} if day else {})
+    return f"/reservar/c/{center_id}/turnos?{urlencode(params)}"
 
-@router.get("/{service}/{center_id:int}/programar")
+
+# --- reservar u observar el turno ----------------------------------------------------------
+
+@router.get("/c/{center_id:int}/programar")
 def confirm_form(
     request: Request,
     conn: HouseConn,
     profile: CurrentProfile,
     settings: SettingsDep,
-    service: Service,
     center_id: int,
     dia: Annotated[date, Query()],
     hora: Annotated[time, Query()],
+    o: Annotated[str, Query()] = "",
     actividad: Annotated[str, Query()] = "",
 ) -> Response:
-    center = centers_repo.get_center(conn, center_id, service)
-    slot = _slot_view(conn, settings, service, center_id, dia, hora, actividad)
-    if center is None or slot is None:
-        return redirect(f"/reservar/{service}/{center_id}?dia={dia.isoformat()}")
+    center = centers_repo.get_center(conn, center_id)
+    offer = _offer(conn, center_id, o)
+    if center is None or offer is None:
+        return redirect(f"/reservar/c/{center_id}")
+    slot = _slot_view(conn, settings, offer, center_id, dia, hora, actividad)
+    if slot is None:
+        return redirect(slots_url(center_id, offer, dia))
     # Turno completo → Observar es la opción principal; en otro caso, reservar
     mode = "observar" if slot.status == "completo" else "reservar"
     form = BookingForm(slot_date=dia.isoformat(), slot_time=f"{hora:%H:%M}", mode=mode)
-    return _render_confirm(request, profile, settings, service, center, slot, form)
+    return _render_confirm(request, profile, center, offer, slot, form)
 
 
-@router.post("/{service}/{center_id:int}/programar")
+@router.post("/c/{center_id:int}/programar")
 def confirm_submit(
     request: Request,
     conn: HouseConn,
     profile: CurrentProfile,
     settings: SettingsDep,
-    service: Service,
     center_id: int,
     slot_date: Annotated[str, Form()],
     slot_time: Annotated[str, Form()],
     mode: Annotated[str, Form()],
+    o: Annotated[str, Form()] = "",
     activity: Annotated[str, Form()] = "",
     on_free: Annotated[str, Form()] = "reservar",
 ) -> Response:
-    center = centers_repo.get_center(conn, center_id, service)
-    if center is None:
-        return redirect(f"/reservar/{service}")
+    center = centers_repo.get_center(conn, center_id)
+    offer = _offer(conn, center_id, o)
+    if center is None or offer is None:
+        return redirect(f"/reservar/c/{center_id}")
     form = BookingForm(slot_date, slot_time, mode, on_free)
 
     error = form.validate(settings.zone)
     slot_at = form.slot_at(settings.zone)
-    slot = _slot_view(conn, settings, service, center_id, slot_at.date(), slot_at.time(), activity) if slot_at else None
+    slot = _slot_view(conn, settings, offer, center_id, slot_at.date(), slot_at.time(), activity) if slot_at else None
     if error or slot is None:
         if slot is None:
             flash(request, error or "Ese turno ya no aparece: elige otro.")
-            return redirect(f"/reservar/{service}/{center_id}")
-        return _render_confirm(request, profile, settings, service, center, slot, form, error, 400)
+            return redirect(slots_url(center_id, offer))
+        return _render_confirm(request, profile, center, offer, slot, form, error, 400)
 
     job_id = jobs_repo.create_job(
         conn,
@@ -193,7 +309,7 @@ def confirm_submit(
         center_id=center.portal_id,
         center=center.name,
         activity=slot.activity,
-        service=service,
+        offer=offer,
         slot_at=slot_at,
         mode=form.mode,
         on_free=form.on_free,
@@ -217,16 +333,16 @@ def confirm_submit(
 
 
 def _slot_view(
-    conn, settings, service: str, center_id: int, day: date, at: time, activity: str
+    conn, settings, offer: Offer, center_id: int, day: date, at: time, activity: str
 ) -> core_slots.SlotView | None:
-    stored = slots_repo.get_slot(conn, service, center_id, day, at, activity)
+    stored = slots_repo.get_slot(conn, offer.key, center_id, day, at, activity)
     if stored is None:
         return None
     return core_slots.classify(stored, datetime.now(settings.zone), settings.zone)
 
 
 def _render_confirm(
-    request, profile, settings, service, center, slot, form: BookingForm, error: str | None = None, status_code=200
+    request, profile, center, offer, slot, form: BookingForm, error: str | None = None, status_code=200
 ) -> Response:
     return render(
         request,
@@ -234,9 +350,10 @@ def _render_confirm(
         status_code,
         profile=profile,
         nav="reservar",
-        service=service,
         center=center,
+        offer=offer,
         slot=slot,
+        back=slots_url(center.portal_id, offer, slot.day.isoformat()),
         error=error,
         values=form.values(),
     )
