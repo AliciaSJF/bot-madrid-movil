@@ -452,15 +452,22 @@ input.search {
 .day-sub { margin: 0; color: var(--muted); font-size: .875rem; }
 .activity-title { font-size: .95rem; margin: 18px 0 8px; }
 
-.slot-cards { gap: 14px; }
-.slot-card { gap: 8px; padding: 16px 18px; }
-.slot-time { font-size: 1.35rem; font-weight: 800; font-variant-numeric: tabular-nums; }
-.slot-card.is-completo .slot-time { color: var(--danger); }
+/* Turno: una fila como las actividades, hora a la izquierda y plazas (o cuándo abre) a la derecha */
+.slot-card {
+  flex-direction: row; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 60px; padding: 10px 18px;
+  -webkit-tap-highlight-color: transparent; transition: transform .1s, background .1s;
+}
+.slot-card:active { transform: scale(.985); }
+@media (hover: hover) { .slot-card:hover { border-color: var(--accent); } }
+@media (prefers-reduced-motion: reduce) { .slot-card { transition: none; } }
+.slot-time { font-size: 1.2rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.slot-info { color: var(--muted); font-size: .95rem; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.slot-card.is-libre .slot-info { color: var(--ok); }
+.slot-card.is-completo .slot-time, .slot-card.is-completo .slot-info { color: var(--danger); }
 .slot-card.is-sin_abrir .slot-time { color: var(--muted); }
 .slot-card.is-programado { background: var(--accent-soft); }
-.slot-sub { display: flex; align-items: center; gap: 8px; }
-.meter { flex: none; width: 44px; height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
-.meter i { display: block; height: 100%; border-radius: inherit; background: var(--ok); }
+.slot-card.is-programado .slot-info { color: var(--accent); }
 
 .loading { margin-bottom: 12px; }
 

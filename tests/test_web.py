@@ -363,11 +363,11 @@ def test_slots_page_shows_status_and_links(client, settings):
     conn.commit(); conn.close()
 
     page = client.get(slots_url(CHOPERA, SALA, day)).text
-    assert "Completo" in page and "4 libres" in page and "de 10 plazas" in page
+    assert "0/10 plazas" in page and "4/10 plazas" in page
     assert (f"programar?o=uso_libre%7C%7CSala%20multitrabajo&amp;dia={day.isoformat()}&amp;hora=20:00"
             "&amp;actividad=SALA") in page
     # Los turnos de otra oferta del mismo centro no se mezclan
-    assert "libres" not in client.get(slots_url(CHOPERA, PILATES, day)).text
+    assert "plazas" not in client.get(slots_url(CHOPERA, PILATES, day)).text
 
 
 def test_full_slot_offers_observe_first(client, settings):

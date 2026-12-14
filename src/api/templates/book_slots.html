@@ -47,28 +47,18 @@
   {% for s in group.list %}
   {% set is_planned = (s.day, s.time, s.activity) in planned %}
   {% if is_planned %}
-  <a class="card tcard slot-card tone-accent is-programado" href="/reservas">
-    <span class="tcard-head"><span class="slot-time">{{ s.time.strftime("%H:%M") }}</span><span class="pill pill-accent">Programado</span></span>
-    <span class="tcard-sub">Ya lo tienes en Mis reservas</span>
+  <a class="card tcard slot-card tone-accent is-programado" href="/reservas" aria-label="{{ s.time.strftime('%H:%M') }}: ya programado, ver Mis reservas">
+    <span class="slot-time">{{ s.time.strftime("%H:%M") }}</span>
+    <span class="slot-info">Programado</span>
   </a>
   {% else %}
   {% set tone = {"libre": "ok", "completo": "danger"}.get(s.status, "muted") %}
   <a class="card tcard slot-card tone-{{ tone }} is-{{ s.status }}" href="/reservar/c/{{ center.portal_id }}/programar?o={{ offer.key | urlencode }}&amp;dia={{ s.day.isoformat() }}&amp;hora={{ s.time.strftime('%H:%M') }}&amp;actividad={{ s.activity | urlencode }}">
-    <span class="tcard-head">
-      <span class="slot-time">{{ s.time.strftime("%H:%M") }}</span>
-      {% if s.status == "libre" %}<span class="pill pill-ok">{{ s.free }} {{ "libre" if s.free == 1 else "libres" }}</span>
-      {% elif s.status == "completo" %}<span class="pill pill-danger">Completo</span>
-      {% else %}<span class="pill pill-muted">Sin abrir</span>{% endif %}
-    </span>
-    {% if s.status == "libre" %}
-    <span class="tcard-sub slot-sub">
-      <span class="meter" aria-hidden="true"><i style="width: {{ (100 * s.free / s.total) | round | int if s.total else 0 }}%"></i></span>
-      de {{ s.total }} plazas
-    </span>
-    {% elif s.status == "completo" %}
-    <span class="tcard-sub">{{ s.total }} plazas ocupadas · puedes observarlo</span>
+    <span class="slot-time">{{ s.time.strftime("%H:%M") }}</span>
+    {% if s.status == "sin_abrir" %}
+    <span class="slot-info" title="Abre {{ s.opens_at | slot }}">Abre {{ s.opens_at | until }}</span>
     {% else %}
-    <span class="tcard-sub">Abre {{ s.opens_at | slot }} · {{ s.opens_at | until }}</span>
+    <span class="slot-info">{{ s.free }}/{{ s.total }} plazas{% if s.status == "completo" %}<span class="visually-hidden"> (completo)</span>{% endif %}</span>
     {% endif %}
   </a>
   {% endif %}
