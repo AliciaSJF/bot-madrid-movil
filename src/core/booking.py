@@ -198,10 +198,12 @@ def _run(conn: sqlite3.Connection, settings: Settings, job_id: int, clock: Clock
                 in_cart, reason = _click_until_in_cart(conn, settings, job, session, at, day, clock)
             if not in_cart:
                 session.capture("sin_conseguir")
+                if _start_fallback_watch(conn, job, reason):
+                    return _finish(conn, settings, job.id, "fallido", f"{reason} {WATCHING_NOW}")
                 return _finish(conn, settings, job.id, "fallido", reason, offer_watch=True)
 
             cart = session.read_cart(day, at)
-            problem = _cart_problem(cart)
+            problem = _cart_problem(cart, profile.pay_with_wallet)
             if problem:
                 session.capture("carrito_no_valido")  # para estudiar carritos nuevos (p. ej. con abono)
                 _attempt(conn, job.id, "carrito", "no", problem)
@@ -386,7 +388,21 @@ LEFT_IN_CART = ("El turno se ha quedado en tu carrito del portal: si no lo quier
                 "porque mientras siga ahí bloquea otras reservas (el bot nunca vacía el carrito).")
 
 
-def _cart_problem(cart) -> str | None:
+WATCHING_NOW = "Vigilo el turno por si se libera una plaza (y la reservo si sale)."
+
+
+def _start_fallback_watch(conn, job, reason: str) -> bool:
+    """Si la reserva lo pedía, pasa a vigilar el turno. No si el turno ya es tuyo ni si ya ha empezado."""
+    if not job.fallback_watch or job.mode != "reservar":
+        return False
+    if reason.startswith("Ya tienes este turno") or job.slot_at <= datetime.now(job.slot_at.tzinfo):
+        return False
+    watch_id = jobs_repo.create_watch_from(conn, job, "reservar")
+    _attempt(conn, job.id, "vigilar", "ok", f"pasa a vigilar el turno (reserva #{watch_id})")
+    return True
+
+
+def _cart_problem(cart, pay_with_wallet: bool = True) -> str | None:
     if cart.items != 1 or not cart.matches_slot:
         return (f"El carrito tiene {cart.items} elementos y no solo este turno: no he confirmado para no pagar "
                 "otras cosas.")
@@ -394,6 +410,9 @@ def _cart_problem(cart) -> str | None:
         return "El portal pide aceptar condiciones antes de pagar: no he confirmado."
     if cart.covered_by_pass:
         return None  # sin formas de pago: el turno entra en el abono y se confirma sin pagar nada
+    if not pay_with_wallet:
+        return ("El abono no cubre este turno y tienes desactivado pagar con el monedero (Perfil): "
+                "no he confirmado.")
     if cart.wallet_balance is None:
         return "El monedero no aparece como forma de pago: no he confirmado (el bot nunca usa tarjeta ni Bizum)."
     if cart.total is None:

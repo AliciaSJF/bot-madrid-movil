@@ -1,8 +1,9 @@
 """Pantalla "Perfil": datos del perfil elegido, conexión con el portal y avisos por Telegram."""
 
 from datetime import datetime
+from typing import Annotated
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import JSONResponse, Response
 
 from src.api.deps import CurrentProfile, HouseConn, SettingsDep, redirect
@@ -41,6 +42,19 @@ def test_connection(request: Request, conn: HouseConn, profile: CurrentProfile, 
     if check.ok:
         schedule_prefetch(settings, profile.id)
     flash(request, "Conexión correcta con el portal." if check.ok else "No se pudo conectar con el portal.")
+    return redirect("/perfil")
+
+
+@router.post("/pago")
+def payment(
+    request: Request, conn: HouseConn, profile: CurrentProfile, monedero: Annotated[bool, Form()] = False
+) -> Response:
+    profiles_repo.set_pay_with_wallet(conn, profile.id, monedero)
+    conn.commit()
+    if request.headers.get("x-requested-with") == "fetch":
+        return Response(status_code=204)
+    flash(request, "Si el abono no cubre un turno, pagaré con el monedero." if monedero
+          else "Solo con abono: si un turno hay que pagarlo, no confirmaré y te avisaré.")
     return redirect("/perfil")
 
 

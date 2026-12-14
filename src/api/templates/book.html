@@ -1,85 +1,82 @@
 {% extends "app_base.html" %}
-{% block title %}Reservar{% endblock %}
-{% block header %}
-<header class="topbar">
-  <a class="back" href="{{ back }}" aria-label="Volver a los turnos">‹</a>
-  <h1 class="topbar-title">Reservar</h1>
-  {% include "_theme_toggle.html" %}
-  <a class="avatar avatar-sm" href="/perfiles" style="--c: {{ profile.color }}" aria-label="Cambiar de perfil ({{ profile.display_name }})">{{ profile.initial }}</a>
-</header>
-{% endblock %}
+{% block title %}{{ offer.title }}{% endblock %}
+{% block back_url %}{{ back }}{% endblock %}
+{% block back_label %}Volver a los turnos{% endblock %}
+{% block heading %}{{ offer.title }}{% endblock %}
 {% block content %}
-<p class="step">Confirmar</p>
-
-<div class="card chosen">
-  <span class="chosen-service">{{ offer.title }} · {{ center.name }}</span>
-  <span class="chosen-center">{{ slot.day | weekday }} {{ slot.day | day_month }} · {{ slot.time.strftime("%H:%M") }}</span>
-  {% if " · " in slot.activity %}<span class="center-address">{{ slot.activity | activity }}</span>{% endif %}
+<section class="card summary">
+  <span class="eyebrow">{{ center.name }}</span>
+  <span class="summary-time">{{ slot.time.strftime("%H:%M") }}</span>
+  <span class="summary-day">{{ slot.day | long_day }}</span>
+  {% if " · " in slot.activity %}<span class="summary-detail">{{ slot.activity | activity }}</span>{% endif %}
   {% if slot.status == "libre" %}
-  <span class="badge badge-reservado">{{ slot.free }}/{{ slot.total }} plazas libres</span>
+  <span class="pill pill-ok">{{ slot.free }} de {{ slot.total }} plazas libres</span>
   {% elif slot.status == "completo" %}
-  <span class="badge badge-fallido">Completo</span>
+  <span class="pill pill-danger">Completo · {{ slot.total }} plazas</span>
+  {% elif slot.status == "sin_abrir" %}
+  <span class="pill pill-muted">Abre {{ slot.opens_at | slot }} · {{ slot.opens_at | until }}</span>
   {% else %}
-  <span class="badge">Abre {{ slot.opens_at | slot }}</span>
+  <span class="pill pill-muted">Ya ha empezado</span>
   {% endif %}
-</div>
+</section>
 
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 
-<form method="post" action="/reservar/c/{{ center.portal_id }}/programar" class="stack">
+{% if existing %}
+<div class="notice">Ya tienes este turno programado ({{ STATUS_LABELS[existing.status] | lower }}).</div>
+<a class="btn btn-primary" href="/reservas">Ver en Mis reservas</a>
+{% else %}
+<form method="post" action="/reservar/c/{{ center.portal_id }}/programar" class="stack confirm-form">
   <input type="hidden" name="o" value="{{ offer.key }}">
   <input type="hidden" name="slot_date" value="{{ values.slot_date }}">
   <input type="hidden" name="slot_time" value="{{ values.slot_time }}">
   <input type="hidden" name="activity" value="{{ slot.activity }}">
+  <input type="hidden" name="mode" value="{{ values.mode }}">
 
+  {% if values.mode == "observar" %}
+  <div class="explain">
+    <p class="explain-title">Observar el turno</p>
+    <p>Miro el turno cada poco hasta que empiece. Si se libera una plaza…</p>
+  </div>
   <fieldset>
-    <legend>¿Qué hago?</legend>
-    <div class="choices">
-      {# Si está completo, Observar va primero (opción principal) #}
-      {% set observe_first = slot.status == "completo" %}
-      {% macro observe_choice() %}
-      <label class="choice">
-        <input type="radio" name="mode" value="observar" {% if values.mode == "observar" %}checked{% endif %}>
-        <span><strong>Observar</strong><small>Vigilo el turno y actúo si se libera una plaza.</small></span>
-      </label>
-      {% endmacro %}
-      {% if observe_first %}{{ observe_choice() }}{% endif %}
-      <label class="choice">
-        <input type="radio" name="mode" value="reservar" {% if values.mode == "reservar" %}checked{% endif %}>
-        {% if slot.status == "sin_abrir" %}
-        <span><strong>Reservar en la apertura</strong><small>Lo intento en cuanto abra: {{ slot.opens_at | slot }}.</small></span>
-        {% elif slot.status == "libre" %}
-        <span><strong>Reservar</strong><small>Hay plazas: lo intento en cuanto pueda.</small></span>
-        {% else %}
-        <span><strong>Reservar</strong><small>Ahora está completo: solo funcionaría si se libera una plaza.</small></span>
-        {% endif %}
-      </label>
-      {% if not observe_first %}{{ observe_choice() }}{% endif %}
+    <legend class="visually-hidden">Si se libera una plaza</legend>
+    <div class="segmented">
+      {% for key, label in ON_FREE.items() %}
+      <label><input type="radio" name="on_free" value="{{ key }}" {% if values.on_free == key %}checked{% endif %}><span>{{ "La reservo sola" if key == "reservar" else "Solo te aviso" }}</span></label>
+      {% endfor %}
     </div>
   </fieldset>
-
-  <label class="only-observe">Si se libera una plaza
-    <select name="on_free">
-      {% for key, label in ON_FREE.items() %}
-      <option value="{{ key }}" {% if values.on_free == key %}selected{% endif %}>{{ label }}</option>
-      {% endfor %}
-    </select>
+  {% else %}
+  <div class="explain">
+    {% if slot.status == "sin_abrir" %}
+    <p class="explain-title">Reservar en la apertura</p>
+    <p>Lo intento justo cuando abra, {{ slot.opens_at | slot }}. Te aviso por Telegram con el resultado.</p>
+    {% else %}
+    <p class="explain-title">Reservar ahora</p>
+    <p>Hay plazas: lo reservo en cuanto pulses. Te aviso por Telegram con el resultado.</p>
+    {% endif %}
+  </div>
+  <label class="check card">
+    <input type="checkbox" name="fallback_watch" value="true" {% if values.fallback_watch %}checked{% endif %}>
+    <span>Si está lleno, vigilar el turno
+      <small>Si después se libera una plaza, la reservo sola.</small></span>
   </label>
+  {% endif %}
 
-  <button class="btn btn-primary" type="submit" id="submit-booking"
-          data-reservar="{{ 'Planificar reserva' if slot.status == 'sin_abrir' else 'Reservar ahora' }}"
-          data-observar="Observar el turno">Reservar</button>
+  <p class="pay-note">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h3"/></svg>
+    {% if profile.pay_with_wallet %}
+    <span>Con tu abono; si no lo cubre, con el monedero. Nunca con tarjeta. <a href="/perfil">Cambiar</a></span>
+    {% else %}
+    <span>Solo con abono: si hay que pagar, no confirmo y te aviso. <a href="/perfil">Cambiar</a></span>
+    {% endif %}
+  </p>
+
+  <div class="sticky-actions">
+    <button class="btn btn-primary" type="submit">
+      {% if values.mode == "observar" %}Observar el turno{% elif slot.status == "sin_abrir" %}Planificar reserva{% else %}Reservar ahora{% endif %}
+    </button>
+  </div>
 </form>
-<script>
-  // El botón dice lo que va a pasar según la opción elegida
-  (() => {
-    const button = document.getElementById("submit-booking");
-    const update = () => {
-      const mode = document.querySelector('input[name="mode"]:checked')?.value || "reservar";
-      button.textContent = button.dataset[mode];
-    };
-    document.querySelectorAll('input[name="mode"]').forEach((radio) => radio.addEventListener("change", update));
-    update();
-  })();
-</script>
+{% endif %}
 {% endblock %}

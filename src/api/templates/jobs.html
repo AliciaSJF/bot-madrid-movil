@@ -3,17 +3,16 @@
 {% block heading %}Mis reservas{% endblock %}
 
 {% macro job_card(job) %}
-<li class="card job{% if not job.is_active and job.status not in ("reservado", "revisar") %} is-done{% endif %}">
+{% set tone = STATUS_TONES.get(job.status, "accent") %}
+<li class="card job tone-{{ tone }}{% if not job.is_active and job.status not in ("reservado", "revisar") %} is-done{% endif %}">
   <div class="job-head">
-    <span class="job-service">{{ job.offer.title }}</span>
+    <span class="job-when">{{ job.slot_at | slot }}</span>
     <span class="badge badge-{{ job.status }}">{{ STATUS_LABELS[job.status] }}</span>
   </div>
-  <p class="job-when">{{ job.slot_at | slot }}</p>
-  <p class="job-center">{{ job.center }}{% if " · " in job.activity %} · {{ job.activity | activity }}{% endif %}</p>
+  <p class="job-service">{{ job.offer.title }}</p>
+  <p class="job-center">{{ job.center }}{% if " · " in job.activity %} · {{ job.activity | activity }}{% endif %}
+    {%- if job.mode == "observar" %} · {{ MODES[job.mode] | lower }}{% if job.on_free %} ({{ ON_FREE[job.on_free] | lower }}){% endif %}{% endif %}</p>
   {% if job.result_message %}<p class="job-result">{{ job.result_message }}</p>{% endif %}
-  <p class="job-meta">
-    {{ MODES[job.mode] }}{% if job.mode == "observar" and job.on_free %} · {{ ON_FREE[job.on_free] | lower }}{% endif %}
-  </p>
   <div class="job-actions">
     {% if job.is_active %}
     <form method="post" action="/reservas/{{ job.id }}/cancelar?filtro={{ current_filter }}" onsubmit="return confirm('¿Cancelar esta programación?')">
@@ -54,6 +53,7 @@
 
 {% if not upcoming and not past %}
 <div class="empty">
+  <svg class="empty-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>
   {% if counts["todas"] %}
   <p>No hay nada en «{{ filters[current_filter] }}».</p>
   {% else %}

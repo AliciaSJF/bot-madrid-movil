@@ -41,6 +41,7 @@ class Job:
     dry_run: bool  # solo jobs antiguos: el modo prueba ya no existe
     status: str
     result_message: str | None = None
+    fallback_watch: bool = False  # modo reservar: si no se consigue plaza, pasar a vigilar el turno
 
     @property
     def is_active(self) -> bool:
@@ -69,6 +70,7 @@ def _from_row(row: sqlite3.Row) -> Job:
         dry_run=bool(row["dry_run"]),
         status=row["status"],
         result_message=row["result_message"],
+        fallback_watch=bool(row["fallback_watch"]),
     )
 
 
@@ -83,13 +85,15 @@ def create_job(
     mode: str,
     on_free: str | None,
     source_job_id: int | None = None,
+    fallback_watch: bool = False,
 ) -> int:
     if slot_at.tzinfo is None:
         raise ValueError("slot_at debe llevar zona horaria")
     now = datetime.now(UTC).isoformat()
     cur = conn.execute(
         "INSERT INTO jobs (profile_id, center_id, center, activity, offer, slot_at, mode, on_free, dry_run, "
-        "status, created_at, updated_at, source_job_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', ?, ?, ?)",
+        "status, created_at, updated_at, source_job_id, fallback_watch) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', ?, ?, ?, ?)",
         (
             profile_id,
             center_id,
@@ -103,6 +107,7 @@ def create_job(
             now,
             now,
             source_job_id,
+            int(fallback_watch and mode == "reservar"),
         ),
     )
     return cur.lastrowid
@@ -119,6 +124,18 @@ def create_watch_from(conn: sqlite3.Connection, job: Job, on_free: str = "reserv
         conn, job.profile_id, job.center_id, job.center, job.activity, job.offer,
         job.slot_at, "observar", on_free, source_job_id=job.id,
     )
+
+
+def find_active_for_slot(
+    conn: sqlite3.Connection, profile_id: int, center_id: int, offer: Offer, slot_at: datetime, activity: str
+) -> Job | None:
+    """Job activo del perfil para ese mismo turno (para no programarlo dos veces)."""
+    row = conn.execute(
+        f"SELECT * FROM jobs WHERE profile_id = ? AND center_id = ? AND offer = ? AND slot_at = ? AND activity = ? "
+        f"AND status IN ({', '.join('?' * len(ACTIVE_STATUSES))}) ORDER BY id LIMIT 1",
+        (profile_id, center_id, offer.key, slot_at.astimezone(UTC).isoformat(), activity, *ACTIVE_STATUSES),
+    ).fetchone()
+    return _from_row(row) if row else None
 
 
 def get_job(conn: sqlite3.Connection, job_id: int) -> Job | None:

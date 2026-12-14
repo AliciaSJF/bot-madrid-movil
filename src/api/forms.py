@@ -43,12 +43,13 @@ class ProfileForm:
 
 @dataclass
 class BookingForm:
-    """Último paso de "Reservar": el servicio y el centro ya vienen elegidos en la URL."""
+    """Último paso de "Reservar": el centro, la oferta y el turno ya vienen elegidos en la URL."""
 
     slot_date: str = ""
     slot_time: str = ""
     mode: str = "reservar"
     on_free: str = "reservar"
+    fallback_watch: bool = True  # al reservar: si no se consigue plaza, vigilar el turno
 
     def slot_at(self, zone: ZoneInfo) -> datetime | None:
         """Fecha y hora del turno con zona horaria, o None si no se pueden leer."""

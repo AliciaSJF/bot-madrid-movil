@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS {name} (
     status      TEXT NOT NULL,
     result_message TEXT,
     source_job_id INTEGER REFERENCES jobs(id),
+    fallback_watch INTEGER NOT NULL DEFAULT 0,
     created_at  TEXT NOT NULL,
     updated_at  TEXT
 );
@@ -44,6 +45,7 @@ CREATE TABLE IF NOT EXISTS profiles (
     portal_status       TEXT NOT NULL DEFAULT 'sin_probar',
     portal_checked_at   TEXT,
     portal_message      TEXT,
+    pay_with_wallet     INTEGER NOT NULL DEFAULT 1,
     created_at          TEXT NOT NULL
 );
 
@@ -139,6 +141,8 @@ MIGRATIONS = [
     ("jobs", "source_job_id", "INTEGER REFERENCES jobs(id)"),
     ("jobs", "updated_at", "TEXT"),
     ("profiles", "home_center_id", "INTEGER REFERENCES centers(portal_id) ON DELETE SET NULL"),
+    ("jobs", "fallback_watch", "INTEGER NOT NULL DEFAULT 0"),
+    ("profiles", "pay_with_wallet", "INTEGER NOT NULL DEFAULT 1"),
 ]
 
 # Versión del esquema (PRAGMA user_version) tras los cambios que no son solo añadir columnas

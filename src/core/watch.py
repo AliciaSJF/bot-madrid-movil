@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from src import portal
 from src.config import Settings
 from src.core import slots as core_slots
-from src.core.booking import booking_imminent, slot_label
+from src.core.booking import booking_imminent, opening_of, slot_label
 from src.core.catalog import target as target_of
 from src.db import jobs as jobs_repo
 from src.db import profiles as profiles_repo
@@ -37,7 +37,11 @@ def watch_interval(settings: Settings) -> timedelta:
 def watch_tick(
     conn: sqlite3.Connection, settings: Settings, now: datetime, start_booking: Callable[[int], None]
 ) -> None:
-    watches = [j for j in jobs_repo.list_active(conn) if j.mode == "observar" and j.status in WATCHING]
+    # Un turno que aún no ha abierto no puede liberar plazas: vigilarlo solo gastaría peticiones al portal
+    watches = [
+        j for j in jobs_repo.list_active(conn)
+        if j.mode == "observar" and j.status in WATCHING and opening_of(settings, j) <= now
+    ]
     watches.sort(key=lambda j: j.id)
     watches = watches[: settings.max_active_watches]
     if not watches or booking_imminent(conn, settings, now):

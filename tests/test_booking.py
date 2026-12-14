@@ -138,10 +138,10 @@ def sent(monkeypatch):
     return messages
 
 
-def make_job(settings, mode="reservar", on_free=None, status=None):
+def make_job(settings, mode="reservar", on_free=None, status=None, fallback_watch=False):
     conn = connect(settings.data_dir)
     job_id = jobs_repo.create_job(conn, 1, 58, "Daoíz y Velarde", "Nado libre · Calle central", POOL,
-                                  SLOT, mode, on_free or "reservar")
+                                  SLOT, mode, on_free or "reservar", fallback_watch=fallback_watch)
     if status:
         jobs_repo.set_status(conn, job_id, status)
     conn.commit()
@@ -203,6 +203,29 @@ def test_full_slot_fails_and_offers_watch(settings, sent):
     text, buttons = sent[-1]
     assert text.startswith("❌ No se pudo reservar") and "Completo" in text
     assert buttons == [("👀 Observar", "obs:1"), ("Ignorar", "ign:1")]
+
+
+def test_full_slot_with_fallback_starts_watching(settings, sent):
+    clock = FakeClock(OPENS - timedelta(seconds=60))
+    session = FakeSession(clock, clicks=[AddOutcome(False, "Sin plazas")] * 3, state=SlotState(True, False, 0, 10))
+    assert run(settings, make_job(settings, fallback_watch=True), session, clock) == "fallido"
+    conn = connect(settings.data_dir)
+    watches = [j for j in jobs_repo.list_jobs(conn, 1) if j.mode == "observar"]
+    conn.close()
+    assert len(watches) == 1 and watches[0].on_free == "reservar" and watches[0].is_active
+    text, buttons = sent[-1]
+    assert "Vigilo el turno" in text and buttons is None  # ya vigila: no hace falta el botón
+
+
+def test_fallback_does_not_watch_a_slot_that_is_already_yours(settings, sent):
+    clock = FakeClock(OPENS - timedelta(seconds=60))
+    message = "La sesión seleccionada no permite más de 1 reserva(s) por persona."
+    session = FakeSession(clock, clicks=[AddOutcome(False, message)], cart=Cart(2, False, Decimal("8.00"), Decimal("20.00"), False))
+    assert run(settings, make_job(settings, fallback_watch=True), session, clock) == "fallido"
+    conn = connect(settings.data_dir)
+    assert jobs_repo.get_job(conn, 1).result_message.startswith("Ya tienes este turno")
+    assert all(j.mode == "reservar" for j in jobs_repo.list_jobs(conn, 1))
+    conn.close()
 
 
 def test_gives_up_after_the_attempt_window(settings, sent):
@@ -366,6 +389,17 @@ def test_watch_keeps_waiting_while_full(settings, sent):
     conn = connect(settings.data_dir)
     watch.watch_tick(conn, settings, now, lambda _id: pytest.fail("no debería reservar"))
     assert jobs_repo.get_job(conn, job_id).status == "vigilando"
+    conn.close()
+
+
+def test_watch_does_not_ask_the_portal_before_the_slot_opens(settings, sent, monkeypatch):
+    now = OPENS - timedelta(hours=3)  # aún no ha abierto
+    job_id = make_job(settings, mode="observar")
+    seed_slot(settings, free=10, now=now - timedelta(hours=1))  # foto vieja: se consultaría el portal
+    monkeypatch.setattr(watch.core_slots, "refresh_slots", lambda *a, **k: pytest.fail("no debería consultar"))
+    conn = connect(settings.data_dir)
+    watch.watch_tick(conn, settings, now, lambda _id: pytest.fail("no debería reservar"))
+    assert jobs_repo.get_job(conn, job_id).status == "pendiente"
     conn.close()
 
 
@@ -691,6 +725,29 @@ def test_pass_covered_cart_is_confirmed_without_payment_method(settings, sent):
     text = sent[-1][0]
     assert text.startswith("✅ Reserva confirmada") and "🎫 Con tu bono mensual" in text
     assert "carrito" not in text.lower() and "pagad" not in text.lower() and "€" not in text
+
+
+def test_pass_only_profile_never_pays_with_the_wallet(settings, sent):
+    conn = connect(settings.data_dir)
+    profiles_repo.set_pay_with_wallet(conn, 1, False)
+    conn.commit()
+    conn.close()
+    clock = FakeClock(OPENS - timedelta(seconds=60))
+    session = FakeSession(clock, cart=Cart(1, True, Decimal("4.00"), Decimal("20.00"), False))
+    assert run(settings, make_job(settings), session, clock) == "fallido"
+    assert not session.confirmed
+    assert "desactivado pagar con el monedero" in sent[-1][0]
+
+
+def test_pass_only_profile_still_confirms_what_the_pass_covers(settings, sent):
+    conn = connect(settings.data_dir)
+    profiles_repo.set_pay_with_wallet(conn, 1, False)
+    conn.commit()
+    conn.close()
+    clock = FakeClock(OPENS - timedelta(seconds=60))
+    session = FakeSession(clock, cart=Cart(1, True, None, None, False, payment_options=0),
+                          confirm=ConfirmResult("reservado", "Compra confirmada por el portal (carrito 1).", None))
+    assert run(settings, make_job(settings), session, clock) == "reservado"
 
 
 @pytest.mark.parametrize(

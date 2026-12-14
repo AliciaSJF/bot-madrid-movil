@@ -25,7 +25,7 @@ from fastapi.responses import Response
 from src import portal
 from src.api.deps import CurrentProfile, HouseConn, SettingsDep, redirect
 from src.api.forms import BookingForm
-from src.api.templating import flash, render
+from src.api.templating import flash, render, weekday_short
 from src.core import booking as core_booking
 from src.core import catalog as core_catalog
 from src.core import slots as core_slots
@@ -105,13 +105,43 @@ def group_catalog(offers: list[Offer]) -> list[SectionView]:
     return [s for s in sections.values() if not s.empty]
 
 
+@dataclass
+class ShortcutView:
+    offer: Offer
+    note: str = ""  # «mar 19:00 · 4 libres», «Sin plazas»…; vacío si no hay foto de turnos
+    tone: str = ""  # libre | completo | sin_abrir
+
+
+def shortcut_view(conn, settings, offer: Offer, center_id: int, now: datetime) -> ShortcutView:
+    """Próximo turno con plaza según la última foto guardada (no consulta el portal)."""
+    slots = [s for s in core_slots.get_slots(conn, settings, offer, center_id, core_slots.week(now.date()), now)
+             if s.status != "pasado"]
+    if not slots:
+        return ShortcutView(offer)
+    free = next((s for s in slots if s.status == "libre"), None)
+    if free is not None:
+        when = "hoy" if free.day == now.date() else weekday_short(free.day)
+        return ShortcutView(offer, f"{when} {free.time:%H:%M} · {free.free} libres", "libre")
+    if any(s.status == "completo" for s in slots):
+        coming = next((s for s in slots if s.status == "sin_abrir"), None)
+        if coming is not None:
+            return ShortcutView(offer, f"Completo · abre {weekday_short(coming.day)} {coming.time:%H:%M}", "completo")
+        return ShortcutView(offer, "Completo", "completo")
+    return ShortcutView(offer, "Aún sin abrir", "sin_abrir")
+
+
 @router.get("/c/{center_id:int}")
-def center_page(request: Request, conn: HouseConn, profile: CurrentProfile, center_id: int) -> Response:
+def center_page(
+    request: Request, conn: HouseConn, profile: CurrentProfile, settings: SettingsDep, center_id: int
+) -> Response:
     center = centers_repo.get_center(conn, center_id)
     if center is None:
         return redirect("/reservar/centros")
     offers = catalog_repo.list_catalog(conn, center_id)
     shortcuts = [o for _, o in catalog_repo.list_shortcuts(conn, profile.id, center_id)]
+    if offers:
+        shortcuts = [o for o in shortcuts if o in offers]
+    now = datetime.now(settings.zone)
     home = centers_repo.home_center(conn, profile.id)
     return render(
         request,
@@ -120,8 +150,9 @@ def center_page(request: Request, conn: HouseConn, profile: CurrentProfile, cent
         nav="reservar",
         center=center,
         is_home=home is not None and home.portal_id == center_id,
-        shortcuts=[o for o in shortcuts if o in offers] if offers else shortcuts,
+        shortcuts=[shortcut_view(conn, settings, o, center_id, now) for o in shortcuts],
         shortcut_keys={o.key for o in shortcuts},
+        offer_count=len(offers),
         sections=group_catalog(offers),
         fetched_at=catalog_repo.fetched_at(conn, center_id),
     )
@@ -199,6 +230,7 @@ def pick_slot(
     days = core_slots.week(now.date())
     selected = dia if dia in days else days[0]
     slots = core_slots.get_slots(conn, settings, offer, center_id, days, now)
+    day_slots = [s for s in slots if s.day == selected]
     return render(
         request,
         "book_slots.html",
@@ -209,7 +241,9 @@ def pick_slot(
         is_shortcut=offer in [s for _, s in catalog_repo.list_shortcuts(conn, profile.id, center_id)],
         days=days,
         selected=selected,
-        day_slots=[s for s in slots if s.day == selected],
+        day_slots=[s for s in day_slots if s.status != "pasado"],
+        past_count=sum(1 for s in day_slots if s.status == "pasado"),
+        planned=_planned_slots(conn, profile.id, center_id, offer, settings),
         free_by_day={d: sum(1 for s in slots if s.day == d and s.status == "libre") for d in days},
         has_data_by_day={d: any(s.day == d for s in slots) for d in days},
         fetched_at=slots_repo.oldest_fetch(conn, offer.key, center_id, days),
@@ -242,6 +276,16 @@ def refresh_slots(
     return redirect(slots_url(center_id, offer, dia))
 
 
+def _planned_slots(conn, profile_id: int, center_id: int, offer: Offer, settings) -> set[tuple[date, time, str]]:
+    """Turnos de esta oferta que el perfil ya tiene programados (activos)."""
+    planned = set()
+    for job in jobs_repo.list_jobs(conn, profile_id):
+        if job.is_active and job.center_id == center_id and job.offer == offer:
+            start = job.slot_at.astimezone(settings.zone)
+            planned.add((start.date(), start.time().replace(tzinfo=None), job.activity))
+    return planned
+
+
 def slots_url(center_id: int, offer: Offer, day: str | date = "") -> str:
     params = {"o": offer.key} | ({"dia": str(day)} if day else {})
     return f"/reservar/c/{center_id}/turnos?{urlencode(params)}"
@@ -268,10 +312,9 @@ def confirm_form(
     slot = _slot_view(conn, settings, offer, center_id, dia, hora, actividad)
     if slot is None:
         return redirect(slots_url(center_id, offer, dia))
-    # Turno completo → Observar es la opción principal; en otro caso, reservar
-    mode = "observar" if slot.status == "completo" else "reservar"
-    form = BookingForm(slot_date=dia.isoformat(), slot_time=f"{hora:%H:%M}", mode=mode)
-    return _render_confirm(request, profile, center, offer, slot, form)
+    form = BookingForm(slot_date=dia.isoformat(), slot_time=f"{hora:%H:%M}", mode=mode_for(slot.status))
+    existing = _existing_job(conn, settings, profile.id, center_id, offer, slot)
+    return _render_confirm(request, profile, center, offer, slot, form, existing=existing)
 
 
 @router.post("/c/{center_id:int}/programar")
@@ -287,21 +330,29 @@ def confirm_submit(
     o: Annotated[str, Form()] = "",
     activity: Annotated[str, Form()] = "",
     on_free: Annotated[str, Form()] = "reservar",
+    fallback_watch: Annotated[bool, Form()] = False,
 ) -> Response:
     center = centers_repo.get_center(conn, center_id)
     offer = _offer(conn, center_id, o)
     if center is None or offer is None:
         return redirect(f"/reservar/c/{center_id}")
-    form = BookingForm(slot_date, slot_time, mode, on_free)
+    form = BookingForm(slot_date, slot_time, mode, on_free, fallback_watch)
 
     error = form.validate(settings.zone)
     slot_at = form.slot_at(settings.zone)
     slot = _slot_view(conn, settings, offer, center_id, slot_at.date(), slot_at.time(), activity) if slot_at else None
-    if error or slot is None:
-        if slot is None:
-            flash(request, error or "Ese turno ya no aparece: elige otro.")
-            return redirect(slots_url(center_id, offer))
+    if slot is None:
+        flash(request, error or "Ese turno ya no aparece: elige otro.")
+        return redirect(slots_url(center_id, offer))
+    if error is None and form.mode != mode_for(slot.status):
+        # Lo que se ofrece depende del estado del turno, que puede haber cambiado desde que se abrió la pantalla
+        error = STATUS_CHANGED.get(slot.status, "Ese turno ya no se puede programar.")
+        form.mode = mode_for(slot.status)
+    if error:
         return _render_confirm(request, profile, center, offer, slot, form, error, 400)
+    if _existing_job(conn, settings, profile.id, center_id, offer, slot) is not None:
+        flash(request, "Ya tenías ese turno programado: está en Mis reservas.")
+        return redirect("/reservas")
 
     job_id = jobs_repo.create_job(
         conn,
@@ -313,6 +364,7 @@ def confirm_submit(
         slot_at=slot_at,
         mode=form.mode,
         on_free=form.on_free,
+        fallback_watch=form.fallback_watch,
     )
     job = jobs_repo.get_job(conn, job_id)
     if form.mode == "observar":
@@ -332,6 +384,24 @@ def confirm_submit(
     return redirect("/reservas")
 
 
+# Qué se puede hacer con un turno según su estado: con plaza o sin abrir, reservar; completo, observar
+def mode_for(status: str) -> str:
+    return "observar" if status == "completo" else "reservar"
+
+
+STATUS_CHANGED = {
+    "completo": "El turno se ha llenado mientras tanto: ahora puedes observarlo por si se libera una plaza.",
+    "libre": "Ahora hay plazas libres en este turno: ya puedes reservarlo.",
+    "sin_abrir": "Este turno aún no ha abierto: planifica la reserva para la apertura.",
+    "pasado": "Ese turno ya ha empezado.",
+}
+
+
+def _existing_job(conn, settings, profile_id: int, center_id: int, offer: Offer, slot) -> jobs_repo.Job | None:
+    start = core_slots.slot_start(slot.day, slot.time, settings.zone)
+    return jobs_repo.find_active_for_slot(conn, profile_id, center_id, offer, start, slot.activity)
+
+
 def _slot_view(
     conn, settings, offer: Offer, center_id: int, day: date, at: time, activity: str
 ) -> core_slots.SlotView | None:
@@ -342,7 +412,8 @@ def _slot_view(
 
 
 def _render_confirm(
-    request, profile, center, offer, slot, form: BookingForm, error: str | None = None, status_code=200
+    request, profile, center, offer, slot, form: BookingForm, error: str | None = None, status_code=200,
+    existing: jobs_repo.Job | None = None,
 ) -> Response:
     return render(
         request,
@@ -356,4 +427,5 @@ def _render_confirm(
         back=slots_url(center.portal_id, offer, slot.day.isoformat()),
         error=error,
         values=form.values(),
+        existing=existing,
     )

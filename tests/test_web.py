@@ -77,14 +77,14 @@ def seed_slot(settings, day, at="19:00", free=3, total=10, offer=SALA, center_id
     conn.close()
 
 
-def book(client, settings, days=2, center_id=CHOPERA, offer=SALA, **overrides):
+def book(client, settings, days=2, center_id=CHOPERA, offer=SALA, free=3, at="19:00", **overrides):
     seed_centers(settings)
     day = (datetime.now(settings.zone) + timedelta(days=days)).date()
-    seed_slot(settings, day, offer=offer, center_id=center_id)
+    seed_slot(settings, day, at=at, offer=offer, center_id=center_id, free=free)
     data = {
         "o": offer.key,
         "slot_date": day.isoformat(),
-        "slot_time": "19:00",
+        "slot_time": at,
         "mode": "reservar",
         "on_free": "reservar",
         "activity": "SALA",
@@ -163,11 +163,11 @@ def test_booking_needs_a_profile(client):
 def test_book_and_list_jobs(client, settings):
     setup_house(client)
     create_profile(client)
-    r = book(client, settings, mode="observar", on_free="avisar")
+    r = book(client, settings, days=1, free=0, mode="observar", on_free="avisar")
     assert r.headers["location"] == "/reservas"
     page = client.get("/reservas").text
     assert "La Chopera" in page
-    assert "Observar plazas libres" in page
+    assert "observar plazas libres (solo avisarme)" in page
     assert "Prueba" not in page  # el modo prueba ya no existe
 
 
@@ -273,7 +273,9 @@ def test_center_page_groups_classes_and_free_use(client, settings):
     assert page.index("Clases abiertas") < page.index("Actividades en sala") < page.index("Pilates")
     assert page.index("Pilates") < page.index("Uso libre") < page.index("Sala multitrabajo")
     assert "turnos?o=clases%7CActividades%20en%20sala%7CPilates" in page
-    assert "Tus atajos" not in page and "Pulsa la estrella" in page
+    # Sin atajos: el bloque está oculto (la estrella lo muestra sin recargar) y se explica cómo añadirlos
+    assert '<section id="shortcuts" hidden>' in page
+    assert 'id="shortcut-hint" >' in page or 'id="shortcut-hint">' in page
 
 
 def test_shortcuts_show_on_top_of_the_center(client, settings):
@@ -348,7 +350,7 @@ def test_slots_page_shows_status_and_links(client, settings):
     conn.commit(); conn.close()
 
     page = client.get(slots_url(CHOPERA, SALA, day)).text
-    assert "Completo" in page and "4</strong>/10 libres" in page
+    assert "Completo" in page and "4 libres" in page and "de 10 plazas" in page
     assert (f"programar?o=uso_libre%7C%7CSala%20multitrabajo&amp;dia={day.isoformat()}&amp;hora=20:00"
             "&amp;actividad=SALA") in page
     # Los turnos de otra oferta del mismo centro no se mezclan
@@ -368,8 +370,10 @@ def test_full_slot_offers_observe_first(client, settings):
     conn.commit(); conn.close()
 
     page = client.get(f"/reservar/c/{CHOPERA}/programar?o={SALA.key}&dia={day.isoformat()}&hora=19:00&actividad=SALA").text
-    assert page.index('value="observar"') < page.index('value="reservar"')
-    assert 'value="observar" checked' in page
+    # Completo: la única acción es observar; se elige qué hacer si se libera
+    assert '<input type="hidden" name="mode" value="observar">' in page
+    assert "Observar el turno" in page and 'name="on_free"' in page
+    assert "Reservar ahora" not in page and 'name="fallback_watch"' not in page
 
 
 def test_unknown_slot_goes_back_to_week(client, settings):
@@ -383,7 +387,7 @@ def test_unknown_slot_goes_back_to_week(client, settings):
 def test_class_booking_is_stored_with_its_offer(client, settings):
     setup_house(client)
     create_profile(client)
-    r = book(client, settings, offer=PILATES, mode="observar")
+    r = book(client, settings, days=1, free=0, offer=PILATES, mode="observar")
     assert r.headers["location"] == "/reservas"
     conn = connect(settings.data_dir)
     (offer,) = conn.execute("SELECT offer FROM jobs").fetchone()
@@ -421,7 +425,7 @@ def test_messages_say_what_will_happen(client, settings, monkeypatch):
     assert "Reservando ahora" in client.get("/reservas").text
     assert started == [2]
 
-    book(client, settings, days=1, mode="observar")
+    book(client, settings, days=1, free=0, at="20:00", mode="observar")
     assert "Vigilando el turno" in client.get("/reservas").text
     assert started == [2]
 
@@ -444,3 +448,102 @@ def test_center_list_explains_the_first_sync(client, settings):
     page = client.get("/reservar/centros").text
     assert "Sincronizar con el portal" not in page
     assert 'class="icon-btn refresh-btn"' in page and page.index("refresh-btn") < page.index("center-list")
+
+
+# --- confirmar según el estado del turno, duplicados y respaldo ------------------------------
+
+def confirm_page(client, day, at="19:00", offer=SALA):
+    return client.get(f"/reservar/c/{CHOPERA}/programar?" + urlencode(
+        {"o": offer.key, "dia": day.isoformat(), "hora": at, "actividad": "SALA"}))
+
+
+def test_free_slot_offers_to_book_now_with_fallback_checked(client, settings):
+    setup_house(client)
+    create_profile(client)
+    seed_centers(settings)
+    day = (datetime.now(settings.zone) + timedelta(days=1)).date()
+    seed_slot(settings, day, free=4)
+    page = confirm_page(client, day).text
+    assert '<input type="hidden" name="mode" value="reservar">' in page
+    assert "Reservar ahora" in page and 'name="on_free"' not in page
+    assert 'name="fallback_watch" value="true" checked' in page
+    assert "si no lo cubre, con el monedero" in page
+
+
+def test_unopened_slot_is_planned_and_cannot_be_observed(client, settings):
+    setup_house(client)
+    create_profile(client)
+    r = book(client, settings, days=4, mode="observar")
+    assert r.status_code == 400 and "aún no ha abierto" in r.text
+    page_text = confirm_page(client, (datetime.now(settings.zone) + timedelta(days=4)).date()).text
+    assert "Planificar reserva" in page_text and "Abre " in page_text
+
+
+def test_slot_that_changed_shows_the_new_choice(client, settings):
+    setup_house(client)
+    create_profile(client)
+    r = book(client, settings, days=1, free=0, mode="reservar")  # se llenó mientras se miraba
+    assert r.status_code == 400
+    assert "se ha llenado" in r.text and '<input type="hidden" name="mode" value="observar">' in r.text
+
+
+def test_same_slot_cannot_be_programmed_twice(client, settings):
+    setup_house(client)
+    create_profile(client)
+    assert book(client, settings, days=4).headers["location"] == "/reservas"
+    r = book(client, settings, days=4)
+    assert r.headers["location"] == "/reservas"
+    assert "Ya tenías ese turno programado" in client.get("/reservas").text
+    conn = connect(settings.data_dir)
+    assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
+    conn.close()
+    # La pantalla de confirmar ya lo dice y no deja programarlo
+    page = confirm_page(client, (datetime.now(settings.zone) + timedelta(days=4)).date()).text
+    assert "Ya tienes este turno programado" in page and "Planificar reserva" not in page
+    # Y en la lista de turnos sale como programado
+    day = (datetime.now(settings.zone) + timedelta(days=4)).date()
+    assert "Programado" in client.get(slots_url(CHOPERA, SALA, day)).text
+
+
+def test_fallback_watch_is_stored_as_chosen(client, settings):
+    setup_house(client)
+    create_profile(client)
+    book(client, settings, days=4, fallback_watch="true")
+    book(client, settings, days=5)  # casilla desmarcada: no llega en el formulario
+    conn = connect(settings.data_dir)
+    assert [r[0] for r in conn.execute("SELECT fallback_watch FROM jobs ORDER BY id")] == [1, 0]
+    conn.close()
+
+
+def test_past_slots_of_today_are_hidden(client, settings):
+    setup_house(client)
+    create_profile(client)
+    seed_centers(settings)
+    today = datetime.now(settings.zone).date()
+    seed_slot(settings, today, at="00:00", free=4)
+    page = client.get(slots_url(CHOPERA, SALA, today)).text
+    assert "Ya no quedan turnos hoy" in page and "00:00" not in page
+
+
+def test_shortcut_shows_the_next_free_slot(client, settings):
+    setup_house(client)
+    create_profile(client)
+    seed_centers(settings)
+    client.post(f"/reservar/c/{CHOPERA}/atajo", data={"o": SALA.key, "on": "true"})
+    day = (datetime.now(settings.zone) + timedelta(days=1)).date()
+    seed_slot(settings, day, at="19:00", free=4)
+    page = client.get(f"/reservar/c/{CHOPERA}").text
+    assert "19:00 · 4 libres" in page and "tone-libre" in page
+
+
+def test_profile_can_turn_off_paying_with_the_wallet(client, settings):
+    setup_house(client)
+    create_profile(client)
+    assert 'name="monedero" value="true" checked' in client.get("/perfil").text
+    client.post("/perfil/pago", data={})
+    page = client.get("/perfil").text
+    assert 'name="monedero" value="true" checked' not in page and "Solo con abono" in page
+    day = (datetime.now(settings.zone) + timedelta(days=4)).date()
+    seed_centers(settings)
+    seed_slot(settings, day)
+    assert "Solo con abono" in confirm_page(client, day).text

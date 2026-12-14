@@ -1,15 +1,9 @@
 {% extends "app_base.html" %}
 {% block title %}Centros{% endblock %}
-{% block header %}
-<header class="topbar">
-  {% if home_id %}<a class="back" href="/reservar/c/{{ home_id }}" aria-label="Volver a tu centro">‹</a>{% endif %}
-  <h1 class="topbar-title">Centros</h1>
-  {% include "_theme_toggle.html" %}
-  <a class="avatar avatar-sm" href="/perfiles" style="--c: {{ profile.color }}" aria-label="Cambiar de perfil ({{ profile.display_name }})">{{ profile.initial }}</a>
-</header>
-{% endblock %}
+{% block back_url %}{% if home_id %}/reservar/c/{{ home_id }}{% endif %}{% endblock %}
+{% block back_label %}Volver a tu centro{% endblock %}
+{% block heading %}Centros{% endblock %}
 {% block content %}
-<p class="step">Elige el centro deportivo</p>
 
 {% if centers %}
 <div class="search-row">
@@ -23,13 +17,13 @@
 </div>
 <p class="hint refresh-status" id="refresh-status" hidden>Consultando el portal… (unos 10 segundos)</p>
 
-<ul class="center-list" id="center-list">
+<ul class="list card" id="center-list">
   {% for c in centers %}
-  <li class="center" data-search="{{ (c.name ~ ' ' ~ c.address) | lower }}">
-    <a class="center-link" href="/reservar/c/{{ c.portal_id }}">
-      <span class="center-name">{{ c.name }}</span>
-      {% if c.portal_id == home_id %}<span class="center-address">Tu centro principal</span>
-      {% elif c.address %}<span class="center-address">{{ c.address }}</span>{% endif %}
+  <li class="row" data-search="{{ (c.name ~ ' ' ~ c.address) | lower }}">
+    <a class="row-link" href="/reservar/c/{{ c.portal_id }}">
+      <span class="row-title">{{ c.name }}</span>
+      {% if c.portal_id == home_id %}<span class="row-sub is-accent">Tu centro principal</span>
+      {% elif c.address %}<span class="row-sub">{{ c.address }}</span>{% endif %}
     </a>
     <form method="post" action="/favoritos/{{ c.portal_id }}" class="fav-form">
       <input type="hidden" name="favorite" value="{{ 'false' if c.is_favorite else 'true' }}">
@@ -70,7 +64,7 @@
   const norm = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
   const search = document.getElementById("center-search");
   if (search) {
-    const items = [...document.querySelectorAll("#center-list .center")];
+    const items = [...document.querySelectorAll("#center-list .row")];
     items.forEach((li) => (li.dataset.search = norm(li.dataset.search)));
     search.addEventListener("input", () => {
       const q = norm(search.value.trim());
@@ -81,6 +75,7 @@
         shown += hit;
       });
       document.getElementById("no-results").hidden = shown > 0;
+      document.getElementById("center-list").hidden = shown === 0;
     });
   }
 

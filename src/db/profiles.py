@@ -17,7 +17,7 @@ PORTAL_STATUS_LABELS = {
 }
 
 _COLUMNS = (
-    "id, display_name, color, portal_username, portal_status, portal_checked_at, portal_message, telegram_chat_id"
+    "id, display_name, color, portal_username, portal_status, portal_checked_at, portal_message, telegram_chat_id, pay_with_wallet"
 )
 
 
@@ -31,6 +31,8 @@ class Profile:
     portal_checked_at: datetime | None = None
     portal_message: str | None = None
     telegram_chat_id: int | None = None
+    # Si el abono no cubre el turno, pagar con el monedero (si no, el bot no confirma y avisa)
+    pay_with_wallet: bool = True
 
     @property
     def telegram_linked(self) -> bool:
@@ -52,6 +54,7 @@ def _from_row(row: sqlite3.Row) -> Profile:
         portal_checked_at=datetime.fromisoformat(checked) if checked else None,
         portal_message=row["portal_message"],
         telegram_chat_id=int(row["telegram_chat_id"]) if row["telegram_chat_id"] else None,
+        pay_with_wallet=bool(row["pay_with_wallet"]),
     )
 
 
@@ -138,3 +141,7 @@ def set_telegram_chat(conn: sqlite3.Connection, profile_id: int, chat_id: int | 
         "WHERE id = ?",
         (str(chat_id) if chat_id is not None else None, profile_id),
     )
+
+
+def set_pay_with_wallet(conn: sqlite3.Connection, profile_id: int, on: bool) -> None:
+    conn.execute("UPDATE profiles SET pay_with_wallet = ? WHERE id = ?", (int(on), profile_id))

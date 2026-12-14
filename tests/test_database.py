@@ -78,6 +78,9 @@ def test_old_install_is_migrated_keeping_jobs_and_history(tmp_path):
     assert (sala.status, sala.result_message, pool.on_free) == ("reservado", "Pagada", "avisar")
     assert conn.execute("SELECT source_job_id FROM jobs WHERE id = 2").fetchone()[0] == 1
     assert [a.message for a in jobs_repo.list_attempts(conn, 1)] == ["operación 1"]  # sin borrar en cascada
+    # Columnas nuevas con el comportamiento de antes: sin vigilancia de respaldo y pagando con el monedero
+    assert not sala.fallback_watch
+    assert conn.execute("SELECT pay_with_wallet FROM profiles WHERE id = 1").fetchone()[0] == 1
 
     # La caché de turnos se rehace con la forma nueva; center_services desaparece
     assert "offer" in {r["name"] for r in conn.execute("PRAGMA table_info(slots)")}

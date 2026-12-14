@@ -33,6 +33,25 @@
 
 <section class="card account">
   <div class="job-head">
+    <h2 class="section-title">Pago</h2>
+  </div>
+  <form method="post" action="/perfil/pago" id="pay-form">
+    <label class="switch-row">
+      <span>Pagar con el monedero si el abono no cubre el turno
+        <small>{% if profile.pay_with_wallet %}Si el carrito pide pagar y hay saldo, pago con el monedero.
+          {% else %}Solo con abono: si el carrito pide pagar, no confirmo, el turno se queda en tu carrito y te aviso.{% endif %}
+          Nunca uso tarjeta ni Bizum.</small></span>
+      <input class="switch" type="checkbox" role="switch" name="monedero" value="true" {% if profile.pay_with_wallet %}checked{% endif %}>
+    </label>
+    <noscript><button class="btn btn-ghost btn-small" type="submit">Guardar</button></noscript>
+  </form>
+  <script>
+    document.querySelector("#pay-form .switch").addEventListener("change", (event) => event.target.form.submit());
+  </script>
+</section>
+
+<section class="card account">
+  <div class="job-head">
     <h2 class="section-title">Avisos por Telegram</h2>
     {% if profile.telegram_linked %}<span class="badge badge-portal-ok">Vinculado</span>
     {% else %}<span class="badge badge-portal-sin_probar">Sin vincular</span>{% endif %}
