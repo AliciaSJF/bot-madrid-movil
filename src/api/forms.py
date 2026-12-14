@@ -24,16 +24,17 @@ class ProfileForm:
         self.display_name = self.display_name.strip()
         self.portal_username = self.portal_username.strip()
 
-    def validate(self, conn: sqlite3.Connection, portal_password: str) -> str | None:
+    def validate(self, conn: sqlite3.Connection, portal_password: str, profile_id: int | None = None) -> str | None:
+        """profile_id: se está editando ese perfil (la contraseña vacía significa «no cambiarla»)."""
         if not self.display_name or len(self.display_name) > 20:
             return "El nombre debe tener entre 1 y 20 caracteres."
         if self.color not in profiles_repo.COLORS:
             return "Elige un color de la lista."
-        if not self.portal_username or not portal_password:
+        if not self.portal_username or (profile_id is None and not portal_password):
             return "Faltan el email o la contraseña del portal."
         if "@" not in self.portal_username:
             return "Pon el email con el que entras en Madrid Móvil."
-        if profiles_repo.name_exists(conn, self.display_name):
+        if profiles_repo.name_exists(conn, self.display_name, exclude_id=profile_id):
             return "Ya hay un perfil con ese nombre."
         return None
 

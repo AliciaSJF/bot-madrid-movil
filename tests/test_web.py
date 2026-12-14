@@ -212,7 +212,7 @@ def test_all_screens_render(client, settings):
     book(client, settings)
     day = (datetime.now(settings.zone) + timedelta(days=2)).date().isoformat()
     for url in (
-        "/perfiles", "/perfil", "/reservar/centros", f"/reservar/c/{CHOPERA}", slots_url(CHOPERA, SALA),
+        "/perfiles", "/perfil", "/perfiles/1/editar", "/reservar/centros", f"/reservar/c/{CHOPERA}", slots_url(CHOPERA, SALA),
         f"/reservar/c/{CHOPERA}/programar?o={SALA.key}&dia={day}&hora=19:00&actividad=SALA", "/reservas",
     ):
         assert client.get(url).status_code == 200, url
@@ -549,3 +549,88 @@ def test_profile_can_turn_off_paying_with_the_wallet(client, settings):
     seed_centers(settings)
     seed_slot(settings, day)
     assert "Solo con abono" in confirm_page(client, day).text
+
+
+def test_edit_profile_name_and_color(client, settings):
+    setup_house(client)
+    create_profile(client, "Alicia")
+    page = client.get("/perfiles/1/editar").text
+    assert 'value="Alicia"' in page and "Guardar cambios" in page
+
+    r = client.post("/perfiles/1/editar", data={
+        "display_name": "Ali", "color": "#1d4ed8", "portal_username": "alicia@example.com", "portal_password": "",
+    })
+    assert r.status_code == 303 and r.headers["location"] == "/perfil"
+    conn = connect(settings.data_dir)
+    row = conn.execute("SELECT display_name, color, portal_password_enc FROM profiles WHERE id = 1").fetchone()
+    conn.close()
+    assert (row["display_name"], row["color"]) == ("Ali", "#1d4ed8")
+    # Sin contraseña nueva se queda la que había
+    assert crypto.decrypt(settings, row["portal_password_enc"]) == PORTAL_PASSWORD
+
+
+def test_edit_profile_rejects_name_of_another_profile(client, settings):
+    setup_house(client)
+    create_profile(client, "Alicia")
+    create_profile(client, "Pareja")
+    r = client.post("/perfiles/2/editar", data={
+        "display_name": "Alicia", "color": "#1d4ed8", "portal_username": "pareja@example.com",
+    })
+    assert r.status_code == 400 and "Ya hay un perfil con ese nombre" in r.text
+    # Guardar sin cambiar el nombre no choca consigo mismo
+    r = client.post("/perfiles/2/editar", data={
+        "display_name": "Pareja", "color": "#1d4ed8", "portal_username": "pareja@example.com",
+    })
+    assert r.status_code == 303
+
+
+def test_edit_profile_credentials_reset_connection_and_session(client, settings):
+    from src.db import profiles as profiles_repo
+    from src.portal.browser import session_file
+
+    setup_house(client)
+    create_profile(client, "Alicia")
+    conn = connect(settings.data_dir)
+    profiles_repo.set_portal_status(conn, 1, "ok", "Sesión iniciada")
+    conn.commit()
+    state = session_file(settings, 1)
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text("{}")
+
+    # Solo contraseña: la sesión guardada sigue valiendo, pero hay que volver a probar
+    client.post("/perfiles/1/editar", data={
+        "display_name": "Alicia", "color": "#0f766e", "portal_username": "alicia@example.com",
+        "portal_password": "nueva-789",
+    })
+    profile = profiles_repo.get_profile(conn, 1)
+    assert profile.portal_status == "sin_probar" and state.exists()
+    assert crypto.decrypt(settings, profiles_repo.get_portal_password_enc(conn, 1)) == "nueva-789"
+
+    # Otro email: la sesión era de la otra cuenta y se borra
+    client.post("/perfiles/1/editar", data={
+        "display_name": "Alicia", "color": "#0f766e", "portal_username": "otra@example.com",
+    })
+    assert profiles_repo.get_profile(conn, 1).portal_username == "otra@example.com"
+    assert not state.exists()
+    conn.close()
+
+
+def test_edit_profile_credentials_wait_for_running_booking(client, settings):
+    from src.core.booking import profile_lock
+
+    setup_house(client)
+    create_profile(client, "Alicia")
+    lock = profile_lock(1)
+    lock.acquire()
+    try:
+        r = client.post("/perfiles/1/editar", data={
+            "display_name": "Alicia", "color": "#0f766e", "portal_username": "otra@example.com",
+        })
+        assert r.status_code == 400 and "haciendo una reserva" in r.text
+        # Nombre y color sí se pueden cambiar
+        r = client.post("/perfiles/1/editar", data={
+            "display_name": "Ali", "color": "#0f766e", "portal_username": "alicia@example.com",
+        })
+        assert r.status_code == 303
+    finally:
+        lock.release()

@@ -498,6 +498,7 @@ input.search {
 .account .notice { margin-top: 8px; }
 .account-head { display: flex; align-items: center; gap: 14px; }
 .account-head p { margin: 0; }
+.account-head + .btn { margin-top: 14px; }
 .account-name { font-weight: 700; font-size: 1.15rem; }
 .account-user { font-size: .9rem; overflow-wrap: anywhere; }
 .section-title { font-size: 1rem; margin: 0; }

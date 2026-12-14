@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block title %}Nuevo perfil{% endblock %}
+{% block title %}{{ page_title }}{% endblock %}
 {% block header %}
 <header class="topbar">
-  <a class="back" href="/perfiles" aria-label="Volver a perfiles">‹</a>
-  <h1 class="topbar-title">Nuevo perfil</h1>
+  <a class="back" href="{{ back_url }}" aria-label="Volver">‹</a>
+  <h1 class="topbar-title">{{ page_title }}</h1>
   {% include "_theme_toggle.html" %}
 </header>
 {% endblock %}
@@ -15,7 +15,7 @@
 
 <form method="post" class="stack">
   <label>Nombre
-    <input type="text" name="display_name" value="{{ values.display_name or '' }}" maxlength="20" autocomplete="off" required autofocus>
+    <input type="text" name="display_name" value="{{ values.display_name or '' }}" maxlength="20" autocomplete="off" required {% if not editing %}autofocus{% endif %}>
   </label>
 
   <fieldset>
@@ -44,13 +44,21 @@
       <input type="email" id="portal_username" name="portal_username" value="{{ values.portal_username or '' }}"
              inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="tu@email.com" required>
     </div>
+    {% if editing %}
+    <label>Contraseña nueva del portal
+      <input type="password" name="portal_password" autocomplete="new-password" placeholder="Déjala vacía para no cambiarla">
+    </label>
+    <p class="hint">Solo si la has cambiado en Madrid Móvil. Se guarda cifrada y no se vuelve a mostrar.
+      Si cambias el email o la contraseña, tendrás que volver a probar la conexión.</p>
+    {% else %}
     <label>Contraseña del portal
       <input type="password" name="portal_password" autocomplete="new-password" required>
     </label>
     <p class="hint">La contraseña se guarda cifrada y no se vuelve a mostrar.</p>
+    {% endif %}
   </fieldset>
 
-  <button class="btn btn-primary" type="submit" {% if key_missing %}disabled{% endif %}>Crear perfil</button>
+  <button class="btn btn-primary" type="submit" {% if key_missing and not editing %}disabled{% endif %}>{{ "Guardar cambios" if editing else "Crear perfil" }}</button>
 </form>
 <script>
   // Botón «i»: muestra u oculta la explicación de qué cuenta hay que poner

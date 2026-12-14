@@ -35,6 +35,11 @@ def session_file(settings: Settings, profile_id: int) -> Path:
     return settings.sessions_dir / f"{profile_id}.json"
 
 
+def forget_session(settings: Settings, profile_id: int) -> None:
+    """Borra la sesión guardada (p. ej. al cambiar el email del perfil: era de otra cuenta)."""
+    session_file(settings, profile_id).unlink(missing_ok=True)
+
+
 @contextmanager
 def open_context(
     settings: Settings, storage_state: Path | None = None, exclusive: bool = True, trace_path: Path | None = None
