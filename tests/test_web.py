@@ -278,6 +278,19 @@ def test_center_page_groups_classes_and_free_use(client, settings):
     assert 'id="shortcut-hint" >' in page or 'id="shortcut-hint">' in page
 
 
+def test_center_page_shows_every_activity_as_a_card(client, settings):
+    setup_house(client)
+    create_profile(client)
+    seed_centers(settings)
+    page = client.get(f"/reservar/c/{CHOPERA}").text
+    # Sin desplegables: todo a la vista, con separadores por sección y categoría
+    assert "<details" not in page
+    assert 'class="section-sep">Clases abiertas' in page and 'class="cat-title">Actividades en sala' in page
+    # Una tarjeta por actividad que se pulsa entera (no un enlace): lleva a los turnos
+    assert page.count('class="card tcard is-click"') == 2  # Pilates y Sala multitrabajo
+    assert 'data-href="/reservar/c/30/turnos?o=clases%7CActividades%20en%20sala%7CPilates"' in page
+
+
 def test_shortcuts_show_on_top_of_the_center(client, settings):
     setup_house(client)
     create_profile(client)
@@ -476,7 +489,7 @@ def test_unopened_slot_is_planned_and_cannot_be_observed(client, settings):
     r = book(client, settings, days=4, mode="observar")
     assert r.status_code == 400 and "aún no ha abierto" in r.text
     page_text = confirm_page(client, (datetime.now(settings.zone) + timedelta(days=4)).date()).text
-    assert "Planificar reserva" in page_text and "Abre " in page_text
+    assert "Planificar reserva" in page_text and "abre " in page_text
 
 
 def test_slot_that_changed_shows_the_new_choice(client, settings):
@@ -523,17 +536,6 @@ def test_past_slots_of_today_are_hidden(client, settings):
     seed_slot(settings, today, at="00:00", free=4)
     page = client.get(slots_url(CHOPERA, SALA, today)).text
     assert "Ya no quedan turnos hoy" in page and "00:00" not in page
-
-
-def test_shortcut_shows_the_next_free_slot(client, settings):
-    setup_house(client)
-    create_profile(client)
-    seed_centers(settings)
-    client.post(f"/reservar/c/{CHOPERA}/atajo", data={"o": SALA.key, "on": "true"})
-    day = (datetime.now(settings.zone) + timedelta(days=1)).date()
-    seed_slot(settings, day, at="19:00", free=4)
-    page = client.get(f"/reservar/c/{CHOPERA}").text
-    assert "19:00 · 4 libres" in page and "tone-libre" in page
 
 
 def test_profile_can_turn_off_paying_with_the_wallet(client, settings):

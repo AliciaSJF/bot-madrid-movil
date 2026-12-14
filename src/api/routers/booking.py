@@ -25,7 +25,7 @@ from fastapi.responses import Response
 from src import portal
 from src.api.deps import CurrentProfile, HouseConn, SettingsDep, redirect
 from src.api.forms import BookingForm
-from src.api.templating import flash, render, weekday_short
+from src.api.templating import flash, render
 from src.core import booking as core_booking
 from src.core import catalog as core_catalog
 from src.core import slots as core_slots
@@ -97,43 +97,16 @@ class SectionView:
 def group_catalog(offers: list[Offer]) -> list[SectionView]:
     sections = {key: SectionView(key, SECTION_LABELS[key]) for key in SECTIONS}
     for offer in offers:
-        view = sections[offer.section]
+        section = sections[offer.section]
         if offer.category:
-            view.categories.setdefault(offer.category, []).append(offer)
+            section.categories.setdefault(offer.category, []).append(offer)
         else:
-            view.direct.append(offer)
+            section.direct.append(offer)
     return [s for s in sections.values() if not s.empty]
 
 
-@dataclass
-class ShortcutView:
-    offer: Offer
-    note: str = ""  # «mar 19:00 · 4 libres», «Sin plazas»…; vacío si no hay foto de turnos
-    tone: str = ""  # libre | completo | sin_abrir
-
-
-def shortcut_view(conn, settings, offer: Offer, center_id: int, now: datetime) -> ShortcutView:
-    """Próximo turno con plaza según la última foto guardada (no consulta el portal)."""
-    slots = [s for s in core_slots.get_slots(conn, settings, offer, center_id, core_slots.week(now.date()), now)
-             if s.status != "pasado"]
-    if not slots:
-        return ShortcutView(offer)
-    free = next((s for s in slots if s.status == "libre"), None)
-    if free is not None:
-        when = "hoy" if free.day == now.date() else weekday_short(free.day)
-        return ShortcutView(offer, f"{when} {free.time:%H:%M} · {free.free} libres", "libre")
-    if any(s.status == "completo" for s in slots):
-        coming = next((s for s in slots if s.status == "sin_abrir"), None)
-        if coming is not None:
-            return ShortcutView(offer, f"Completo · abre {weekday_short(coming.day)} {coming.time:%H:%M}", "completo")
-        return ShortcutView(offer, "Completo", "completo")
-    return ShortcutView(offer, "Aún sin abrir", "sin_abrir")
-
-
 @router.get("/c/{center_id:int}")
-def center_page(
-    request: Request, conn: HouseConn, profile: CurrentProfile, settings: SettingsDep, center_id: int
-) -> Response:
+def center_page(request: Request, conn: HouseConn, profile: CurrentProfile, center_id: int) -> Response:
     center = centers_repo.get_center(conn, center_id)
     if center is None:
         return redirect("/reservar/centros")
@@ -141,7 +114,6 @@ def center_page(
     shortcuts = [o for _, o in catalog_repo.list_shortcuts(conn, profile.id, center_id)]
     if offers:
         shortcuts = [o for o in shortcuts if o in offers]
-    now = datetime.now(settings.zone)
     home = centers_repo.home_center(conn, profile.id)
     return render(
         request,
@@ -150,7 +122,7 @@ def center_page(
         nav="reservar",
         center=center,
         is_home=home is not None and home.portal_id == center_id,
-        shortcuts=[shortcut_view(conn, settings, o, center_id, now) for o in shortcuts],
+        shortcuts=shortcuts,
         shortcut_keys={o.key for o in shortcuts},
         offer_count=len(offers),
         sections=group_catalog(offers),

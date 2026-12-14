@@ -13,7 +13,7 @@
 </section>
 
 <section class="card account">
-  <div class="job-head">
+  <div class="tcard-head">
     <h2 class="section-title">Portal de Deportes</h2>
     <span class="badge badge-portal-{{ profile.portal_status }}">{{ status_label }}</span>
   </div>
@@ -32,7 +32,7 @@
 </section>
 
 <section class="card account">
-  <div class="job-head">
+  <div class="tcard-head">
     <h2 class="section-title">Pago</h2>
   </div>
   <form method="post" action="/perfil/pago" id="pay-form">
@@ -51,7 +51,7 @@
 </section>
 
 <section class="card account">
-  <div class="job-head">
+  <div class="tcard-head">
     <h2 class="section-title">Avisos por Telegram</h2>
     {% if profile.telegram_linked %}<span class="badge badge-portal-ok">Vinculado</span>
     {% else %}<span class="badge badge-portal-sin_probar">Sin vincular</span>{% endif %}

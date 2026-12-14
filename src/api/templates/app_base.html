@@ -32,4 +32,18 @@
     Perfil
   </a>
 </nav>
+<script>
+  // Tarjetas que se pulsan enteras (.is-click): llevan a data-href salvo si se pulsa un botón de dentro
+  document.addEventListener("click", (event) => {
+    const card = event.target.closest(".is-click");
+    if (card && !event.target.closest("button, a, input, form")) location.href = card.dataset.href;
+  });
+  document.addEventListener("keydown", (event) => {
+    const card = event.target.closest?.(".is-click");
+    if (card && event.target === card && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      location.href = card.dataset.href;
+    }
+  });
+</script>
 {% endblock %}

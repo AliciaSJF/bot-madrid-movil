@@ -43,37 +43,37 @@
 {% if day_slots %}
 {% for group in groups %}
 {% if groups | length > 1 %}<h3 class="activity-title">{{ group.grouper | activity }}</h3>{% endif %}
-<ul class="slot-list" aria-label="Turnos del {{ selected | long_day }}{% if groups | length > 1 %}, {{ group.grouper | activity }}{% endif %}">
+<div class="cards slot-cards" aria-label="Turnos del {{ selected | long_day }}{% if groups | length > 1 %}, {{ group.grouper | activity }}{% endif %}">
   {% for s in group.list %}
   {% set is_planned = (s.day, s.time, s.activity) in planned %}
-  <li>
-    {% if is_planned %}
-    <a class="slot-row is-programado" href="/reservas">
+  {% if is_planned %}
+  <a class="card tcard slot-card tone-accent is-programado" href="/reservas">
+    <span class="tcard-head"><span class="slot-time">{{ s.time.strftime("%H:%M") }}</span><span class="pill pill-accent">Programado</span></span>
+    <span class="tcard-sub">Ya lo tienes en Mis reservas</span>
+  </a>
+  {% else %}
+  {% set tone = {"libre": "ok", "completo": "danger"}.get(s.status, "muted") %}
+  <a class="card tcard slot-card tone-{{ tone }} is-{{ s.status }}" href="/reservar/c/{{ center.portal_id }}/programar?o={{ offer.key | urlencode }}&amp;dia={{ s.day.isoformat() }}&amp;hora={{ s.time.strftime('%H:%M') }}&amp;actividad={{ s.activity | urlencode }}">
+    <span class="tcard-head">
       <span class="slot-time">{{ s.time.strftime("%H:%M") }}</span>
-      <span class="slot-detail">Ya lo tienes en Mis reservas</span>
-      <span class="pill pill-accent">Programado</span>
-    </a>
+      {% if s.status == "libre" %}<span class="pill pill-ok">{{ s.free }} {{ "libre" if s.free == 1 else "libres" }}</span>
+      {% elif s.status == "completo" %}<span class="pill pill-danger">Completo</span>
+      {% else %}<span class="pill pill-muted">Sin abrir</span>{% endif %}
+    </span>
+    {% if s.status == "libre" %}
+    <span class="tcard-sub slot-sub">
+      <span class="meter" aria-hidden="true"><i style="width: {{ (100 * s.free / s.total) | round | int if s.total else 0 }}%"></i></span>
+      de {{ s.total }} plazas
+    </span>
+    {% elif s.status == "completo" %}
+    <span class="tcard-sub">{{ s.total }} plazas ocupadas · puedes observarlo</span>
     {% else %}
-    <a class="slot-row is-{{ s.status }}" href="/reservar/c/{{ center.portal_id }}/programar?o={{ offer.key | urlencode }}&amp;dia={{ s.day.isoformat() }}&amp;hora={{ s.time.strftime('%H:%M') }}&amp;actividad={{ s.activity | urlencode }}">
-      <span class="slot-time">{{ s.time.strftime("%H:%M") }}</span>
-      {% if s.status == "libre" %}
-      <span class="slot-detail">
-        <span class="meter" aria-hidden="true"><i style="width: {{ (100 * s.free / s.total) | round | int if s.total else 0 }}%"></i></span>
-        de {{ s.total }} plazas
-      </span>
-      <span class="pill pill-ok">{{ s.free }} {{ "libre" if s.free == 1 else "libres" }}</span>
-      {% elif s.status == "completo" %}
-      <span class="slot-detail">Te aviso si se libera</span>
-      <span class="pill pill-danger">Completo</span>
-      {% else %}
-      <span class="slot-detail">Abre {{ s.opens_at | slot }}</span>
-      <span class="pill pill-muted">Sin abrir</span>
-      {% endif %}
-    </a>
+    <span class="tcard-sub">Abre {{ s.opens_at | slot }} · {{ s.opens_at | until }}</span>
     {% endif %}
-  </li>
+  </a>
+  {% endif %}
   {% endfor %}
-</ul>
+</div>
 {% endfor %}
 {% elif past_count %}
 <div class="empty"><p>Ya no quedan turnos hoy.</p></div>

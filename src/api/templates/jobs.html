@@ -4,16 +4,16 @@
 
 {% macro job_card(job) %}
 {% set tone = STATUS_TONES.get(job.status, "accent") %}
-<li class="card job tone-{{ tone }}{% if not job.is_active and job.status not in ("reservado", "revisar") %} is-done{% endif %}">
-  <div class="job-head">
-    <span class="job-when">{{ job.slot_at | slot }}</span>
+<li class="card job tcard tone-{{ tone }}{% if not job.is_active and job.status not in ("reservado", "revisar") %} is-done{% endif %}">
+  <div class="tcard-head">
+    <span class="tcard-when">{{ job.slot_at | slot }}</span>
     <span class="badge badge-{{ job.status }}">{{ STATUS_LABELS[job.status] }}</span>
   </div>
-  <p class="job-service">{{ job.offer.title }}</p>
-  <p class="job-center">{{ job.center }}{% if " · " in job.activity %} · {{ job.activity | activity }}{% endif %}
+  <p class="tcard-title">{{ job.offer.title }}</p>
+  <p class="tcard-sub">{{ job.center }}{% if " · " in job.activity %} · {{ job.activity | activity }}{% endif %}
     {%- if job.mode == "observar" %} · {{ MODES[job.mode] | lower }}{% if job.on_free %} ({{ ON_FREE[job.on_free] | lower }}){% endif %}{% endif %}</p>
-  {% if job.result_message %}<p class="job-result">{{ job.result_message }}</p>{% endif %}
-  <div class="job-actions">
+  {% if job.result_message %}<p class="tcard-note">{{ job.result_message }}</p>{% endif %}
+  <div class="tcard-actions">
     {% if job.is_active %}
     <form method="post" action="/reservas/{{ job.id }}/cancelar?filtro={{ current_filter }}" onsubmit="return confirm('¿Cancelar esta programación?')">
       <button class="btn btn-secondary" type="submit">Cancelar</button>

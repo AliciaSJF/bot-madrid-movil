@@ -17,14 +17,14 @@
 </div>
 <p class="hint refresh-status" id="refresh-status" hidden>Consultando el portal… (unos 10 segundos)</p>
 
-<ul class="list card" id="center-list">
+<ul class="cards" id="center-list">
   {% for c in centers %}
-  <li class="row" data-search="{{ (c.name ~ ' ' ~ c.address) | lower }}">
-    <a class="row-link" href="/reservar/c/{{ c.portal_id }}">
-      <span class="row-title">{{ c.name }}</span>
-      {% if c.portal_id == home_id %}<span class="row-sub is-accent">Tu centro principal</span>
-      {% elif c.address %}<span class="row-sub">{{ c.address }}</span>{% endif %}
-    </a>
+  <li class="card tcard is-click" role="link" tabindex="0" data-href="/reservar/c/{{ c.portal_id }}" data-search="{{ (c.name ~ ' ' ~ c.address) | lower }}">
+    <span class="tcard-main">
+      <span class="tcard-title">{{ c.name }}</span>
+      {% if c.portal_id == home_id %}<span class="tcard-sub is-accent">Tu centro principal</span>
+      {% elif c.address %}<span class="tcard-sub">{{ c.address }}</span>{% endif %}
+    </span>
     <form method="post" action="/favoritos/{{ c.portal_id }}" class="fav-form">
       <input type="hidden" name="favorite" value="{{ 'false' if c.is_favorite else 'true' }}">
       <input type="hidden" name="next" value="/reservar/centros">
@@ -64,7 +64,7 @@
   const norm = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
   const search = document.getElementById("center-search");
   if (search) {
-    const items = [...document.querySelectorAll("#center-list .row")];
+    const items = [...document.querySelectorAll("#center-list .tcard")];
     items.forEach((li) => (li.dataset.search = norm(li.dataset.search)));
     search.addEventListener("input", () => {
       const q = norm(search.value.trim());

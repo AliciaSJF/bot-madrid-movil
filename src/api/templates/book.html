@@ -4,20 +4,24 @@
 {% block back_label %}Volver a los turnos{% endblock %}
 {% block heading %}{{ offer.title }}{% endblock %}
 {% block content %}
-<section class="card summary">
+{% set tone = {"libre": "ok", "completo": "danger"}.get(slot.status, "muted") %}
+<section class="card tcard summary tone-{{ tone }}">
   <span class="eyebrow">{{ center.name }}</span>
-  <span class="summary-time">{{ slot.time.strftime("%H:%M") }}</span>
-  <span class="summary-day">{{ slot.day | long_day }}</span>
-  {% if " · " in slot.activity %}<span class="summary-detail">{{ slot.activity | activity }}</span>{% endif %}
-  {% if slot.status == "libre" %}
-  <span class="pill pill-ok">{{ slot.free }} de {{ slot.total }} plazas libres</span>
-  {% elif slot.status == "completo" %}
-  <span class="pill pill-danger">Completo · {{ slot.total }} plazas</span>
-  {% elif slot.status == "sin_abrir" %}
-  <span class="pill pill-muted">Abre {{ slot.opens_at | slot }} · {{ slot.opens_at | until }}</span>
-  {% else %}
-  <span class="pill pill-muted">Ya ha empezado</span>
-  {% endif %}
+  <span class="tcard-head">
+    <span class="summary-time">{{ slot.time.strftime("%H:%M") }}</span>
+    {% if slot.status == "libre" %}<span class="pill pill-ok">{{ slot.free }} {{ "libre" if slot.free == 1 else "libres" }}</span>
+    {% elif slot.status == "completo" %}<span class="pill pill-danger">Completo</span>
+    {% elif slot.status == "sin_abrir" %}<span class="pill pill-muted">Sin abrir</span>
+    {% else %}<span class="pill pill-muted">Empezado</span>{% endif %}
+  </span>
+  <span class="tcard-title">{{ slot.day | long_day }}</span>
+  <span class="tcard-sub">
+    {%- if " · " in slot.activity %}{{ slot.activity | activity }} · {% endif -%}
+    {%- if slot.status == "libre" %}{{ slot.free }} de {{ slot.total }} plazas libres
+    {%- elif slot.status == "completo" %}{{ slot.total }} plazas ocupadas
+    {%- elif slot.status == "sin_abrir" %}abre {{ slot.opens_at | slot }} ({{ slot.opens_at | until }})
+    {%- else %}ya ha empezado{% endif -%}
+  </span>
 </section>
 
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
