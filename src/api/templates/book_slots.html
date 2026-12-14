@@ -18,6 +18,28 @@
   </form>
 </div>
 
+<div class="week-nav">
+  {% if prev_week %}
+  <a class="icon-btn" href="{{ here }}&amp;dia={{ prev_week.isoformat() }}" aria-label="Semana anterior">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+  </a>
+  {% else %}<span class="icon-btn is-off" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></span>{% endif %}
+  <form method="get" action="/reservar/c/{{ center.portal_id }}/turnos" class="week-jump">
+    <input type="hidden" name="o" value="{{ offer.key }}">
+    <label class="week-range">
+      <span>{{ days[0] | day_month }} – {{ days[-1] | day_month }}</span>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>
+      <input type="date" name="dia" value="{{ selected.isoformat() }}" min="{{ today.isoformat() }}" max="{{ last_day.isoformat() }}"
+             aria-label="Ir a una fecha" onchange="if (this.value) this.form.submit()">
+    </label>
+  </form>
+  {% if next_week %}
+  <a class="icon-btn" href="{{ here }}&amp;dia={{ next_week.isoformat() }}" aria-label="Semana siguiente">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+  </a>
+  {% else %}<span class="icon-btn is-off" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></span>{% endif %}
+</div>
+
 <nav class="week card" aria-label="Días">
   {% for d in days %}
   <a class="week-day{% if d == selected %} is-selected{% endif %}{% if not has_data_by_day[d] %} is-unknown{% endif %}"

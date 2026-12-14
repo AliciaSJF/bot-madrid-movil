@@ -30,7 +30,7 @@ Reserva entradas de uso libre y clases abiertas de polideportivos municipales de
 ## Funcionamiento
 
 - **Cuenta de casa** (contraseña común, scrypt, cookie firmada 60 días; se crea en `/configurar`) → **perfiles** estilo Netflix. Cada perfil: credenciales del portal cifradas (Fernet, clave en env), sesión Playwright (`data/sessions/<id>.json`), chat de Telegram, `pay_with_wallet`, centro principal, atajos.
-- **Reservar** (`/reservar`): centro principal con atajos arriba, «Clases abiertas» y «Uso libre» → semana de turnos → confirmar. La acción la decide el estado del turno: libre → «Reservar ahora», sin abrir → «Planificar reserva», completo → «Observar» (reservar sola / solo avisar). El servidor lo recomprueba y no deja programar dos veces el mismo turno.
+- **Reservar** (`/reservar`): centro principal con atajos arriba, «Clases abiertas» y «Uso libre» → semana de turnos (bloques de 7 días desde hoy; flechas y selector de fecha hasta `MAX_WEEKS_AHEAD` = 8 semanas) → confirmar. La acción la decide el estado del turno: libre → «Reservar ahora», sin abrir → «Planificar reserva», completo → «Observar» (reservar sola / solo avisar). El servidor lo recomprueba y no deja programar dos veces el mismo turno.
 - **Oferta** (`src/offers.py`): texto `"sección|categoría|tarjeta"` (p. ej. `clases|Actividades en sala|Pilates`) en `jobs.offer`, `slots.offer`, `catalog.offer`. `Target(centro, nombre, oferta)` es lo que abre `open_target`.
 - **Modos:** `reservar` (en la apertura; con `fallback_watch` crea sola una vigilancia si no consigue plaza, salvo si el turno ya es suyo o error de navegador/portal) y `observar` (vigila hasta hora límite; `on_free` = `reservar` | `avisar`). Vigilancias no consultan el portal antes de la apertura. Intervalo mínimo 30 s, máximo de vigilancias activas bajo, consultas deduplicadas.
 - Telegram: un bot para la casa; vincular chat con código de un solo uso (15 min, `/start` leído por `getUpdates`, sin webhook). Sin plaza → [👀 Observar] [Ignorar]; vigilancia `avisar` → [Reservar ahora]. `notify()` nunca lanza ni lleva datos sensibles.
@@ -52,7 +52,7 @@ Reserva entradas de uso libre y clases abiertas de polideportivos municipales de
 - Tarjetas del centro: el script las enlaza con `menu_code`/`menu_title` y `SelectSubmenu` (categoría) o `SelectMenu` (otra página). Se ignoran «Oferta de …» y secciones que no sean clases abiertas ni uso libre. «Escuelas y clases de inscripción mensual» = otro flujo, sin estudiar.
 - Favoritos del portal son de la cuenta; la app los lee, nunca los escribe.
 
-**Turnos (`AltaEventos`):** calendario `td[data-day='dd/mm/aaaa']`; por actividad un `div.media` (`h4` nombre; primer `<p>` = edad «De N a M años» / «A partir de…» o calle de piscina; duración) y `ul.media-list › li.media` (`h4` hora, spans libres y `/aforo`, `<strike>` = no elegible). Cambiar de día: esperar a que la lista anterior se desconecte. Turno = día + hora + actividad (p. ej. «Nado libre · Calle central»). Estados: libre, completo, sin_abrir, pasado.
+**Turnos (`AltaEventos`):** calendario `td[data-day='dd/mm/aaaa']` (datetimepicker con `minDate` hoy y `maxDate` hoy + 1 año; días de otro mes = avanzar con `th.next`); por actividad un `div.media` (`h4` nombre; primer `<p>` = edad «De N a M años» / «A partir de…» o calle de piscina; duración) y `ul.media-list › li.media` (`h4` hora, spans libres y `/aforo`, `<strike>` = no elegible). Cambiar de día: esperar a que la lista anterior se desconecte. Turno = día + hora + actividad (p. ej. «Nado libre · Calle central»). Estados: libre, completo, sin_abrir, pasado.
 - **Apertura = inicio − 49 h** (uso libre y clases). Días sin abrir salen con libres = aforo.
 
 **Carrito y pago:** pulsar la hora mete el turno en el carrito → `CarritoConfirmar`. Leer la página en ese momento da «Execution context was destroyed» = navegando, no error.
@@ -80,6 +80,7 @@ Reserva entradas de uso libre y clases abiertas de polideportivos municipales de
 - Plazos de anulación (24 h / 2 h / 10 min: información contradictoria). El bot aún no anula solo.
 - Cuándo se activa la verificación de login. Si las 49 h son de reloj real o de pared (cambio de hora).
 - Horas alternativas (`alt_times`): sin hacer.
+- Si el portal ya lista los turnos de semanas lejanas (2–8 semanas): el calendario deja elegirlas, pero no se ha visto la lista.
 - Que antes de la apertura la lista de `AltaEventos` muestre siempre los turnos del día (base de la comprobación de la reserva semanal; observado que los días sin abrir salen con libres = aforo).
 
 ## Convenciones técnicas

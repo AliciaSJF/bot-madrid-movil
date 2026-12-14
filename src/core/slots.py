@@ -22,6 +22,9 @@ from src.offers import Offer, Target
 # reservas y los de más de 49 h tenían libres = aforo.
 BOOKING_WINDOW = timedelta(hours=49)
 WEEK_DAYS = 7
+# Hasta dónde se puede ir con las flechas en «Reservar» (el portal deja elegir hasta un año vista,
+# 14/12/2026: maxDate = hoy + 1 año; cada semana nueva es una consulta al portal)
+MAX_WEEKS_AHEAD = 8
 # No preguntar al portal por el mismo centro más de una vez por minuto (compartido entre perfiles)
 MIN_REFRESH_INTERVAL = timedelta(seconds=60)
 # A partir de aquí la foto se considera vieja y la página pide actualizarla sola
@@ -71,6 +74,17 @@ def classify(slot: slots_repo.StoredSlot, now: datetime, zone: ZoneInfo) -> Slot
 
 def week(today: date) -> list[date]:
     return [today + timedelta(days=i) for i in range(WEEK_DAYS)]
+
+
+def last_bookable_day(today: date) -> date:
+    return today + timedelta(days=WEEK_DAYS * MAX_WEEKS_AHEAD - 1)
+
+
+def week_of(today: date, day: date | None) -> list[date]:
+    """Bloque de 7 días (contando desde hoy) que contiene ese día; fuera de rango, el más cercano."""
+    index = 0 if day is None else (day - today).days // WEEK_DAYS
+    index = min(max(index, 0), MAX_WEEKS_AHEAD - 1)
+    return week(today + timedelta(days=index * WEEK_DAYS))
 
 
 def get_slots(

@@ -600,3 +600,20 @@ input.search {
 .weekly-form { margin-top: 10px; }
 .weekly-form .btn { gap: 8px; }
 .btn + .weekly-note { justify-content: center; margin-top: 14px !important; }
+
+/* Reservar: moverse entre semanas (flechas) o saltar a una fecha (selector nativo encima del rango) */
+.week-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.icon-btn.is-off { opacity: .35; }
+.week-jump { flex: 1; min-width: 0; margin: 0; }
+.week-range {
+  position: relative; display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 8px;
+  min-height: var(--tap); padding: 0 12px; border-radius: 999px;
+  font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); cursor: pointer;
+}
+.week-range .icon { color: var(--accent); }
+.week-range input[type="date"] {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;
+  border: 0; padding: 0; margin: 0;
+}
+.week-range input[type="date"]::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
+.week-range:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }

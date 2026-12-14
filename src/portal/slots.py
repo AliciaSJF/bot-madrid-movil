@@ -15,6 +15,7 @@ from src.portal.catalog import open_target
 from src.portal.errors import PortalError, SessionExpired
 
 DAY_CHANGE_SETTLE_MS = 800
+MAX_MONTHS_FORWARD = 13
 
 
 @dataclass(frozen=True)
@@ -83,7 +84,10 @@ def select_day(page: Page, day: date) -> None:
         return
 
     cell = page.locator(sel.DATEPICKER_DAY.format(day=key))
-    if cell.count() == 0:  # el día está en el mes siguiente del calendario
+    # El día está en un mes posterior del calendario: avanzar mes a mes (el portal deja hasta un año)
+    for _ in range(MAX_MONTHS_FORWARD):
+        if cell.count():
+            break
         page.locator(sel.DATEPICKER_NEXT).first.click()
         cell = page.locator(sel.DATEPICKER_DAY.format(day=key))
     if cell.count() == 0:

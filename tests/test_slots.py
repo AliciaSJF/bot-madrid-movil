@@ -78,6 +78,61 @@ def test_week_starts_today():
     assert core_slots.week(date(2026, 9, 30)) == [date(2026, 9, 30) + timedelta(days=i) for i in range(7)]
 
 
+def test_week_of_moves_in_blocks_of_seven_days_from_today():
+    today = date(2026, 12, 14)
+    assert core_slots.week_of(today, None)[0] == today
+    assert core_slots.week_of(today, date(2026, 12, 20))[0] == today
+    assert core_slots.week_of(today, date(2026, 12, 21))[0] == date(2026, 12, 21)
+    assert core_slots.week_of(today, date(2027, 1, 5)) == core_slots.week(date(2027, 1, 4))
+    # Fuera de rango: la semana más cercana permitida
+    assert core_slots.week_of(today, date(2026, 12, 1))[0] == today
+    last = core_slots.week_of(today, date(2028, 1, 1))
+    assert last[-1] == core_slots.last_bookable_day(today) == today + timedelta(days=7 * core_slots.MAX_WEEKS_AHEAD - 1)
+
+
+# Calendario del portal reducido: un mes a la vista, «siguiente» pinta el mes siguiente y pulsar
+# un día sustituye la lista de turnos (como el UpdatePanel)
+DATEPICKER_PAGE = """
+<div id="ContentFixedSection_uAltaEventos_uAltaEventosFechas_datetimepicker">
+  <div class="datepicker-days"><table><thead><tr><th class="next">»</th></tr></thead><tbody id="cal"></tbody></table></div>
+</div>
+<div id="list"><ul class="media-list"><li>vacío</li></ul></div>
+<script>
+  let year = 2026, month = 11;  // diciembre (0 = enero)
+  const pad = (n) => String(n).padStart(2, "0");
+  function paint() {
+    const days = new Date(year, month + 1, 0).getDate();
+    let html = "<tr>";
+    for (let d = 1; d <= days; d++) html += `<td class="day" data-day="${pad(d)}/${pad(month + 1)}/${year}">${d}</td>`;
+    document.getElementById("cal").innerHTML = html + "</tr>";
+  }
+  paint();
+  document.querySelector("th.next").onclick = () => { month++; if (month > 11) { month = 0; year++; } paint(); };
+  document.getElementById("cal").onclick = (e) => {
+    const td = e.target.closest("td"); if (!td) return;
+    document.querySelectorAll("td.active").forEach((x) => x.classList.remove("active"));
+    td.classList.add("active");
+    document.getElementById("list").innerHTML = `<ul class="media-list"><li>${td.dataset.day}</li></ul>`;
+  };
+</script>
+"""
+
+
+def test_select_day_goes_forward_several_months():
+    from src.portal import slots as portal_slots
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.set_content(DATEPICKER_PAGE)
+        portal_slots.select_day(page, date(2027, 2, 10))
+        chosen = page.locator("ul.media-list li").inner_text()
+        with pytest.raises(portal.PortalError):
+            portal_slots.select_day(page, date(2029, 1, 1))  # más allá de lo que ofrece el calendario
+        browser.close()
+    assert chosen == "10/02/2027"
+
+
 # --- guardar y refrescar ------------------------------------------------------
 
 @pytest.fixture

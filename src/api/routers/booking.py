@@ -7,8 +7,8 @@
     /reservar/c/{centro}/actualizar            traer del portal lo que ofrece el centro
     /reservar/c/{centro}/principal             usarlo como centro principal
     /reservar/c/{centro}/atajo                 añadir o quitar una oferta de los atajos
-    /reservar/c/{centro}/turnos?o=…&dia=…   semana y turnos de la oferta
-    /reservar/c/{centro}/turnos/huecos         traer los turnos de la semana del portal
+    /reservar/c/{centro}/turnos?o=…&dia=…   semana (7 días desde hoy, o los siguientes con las flechas) y turnos
+    /reservar/c/{centro}/turnos/huecos         traer del portal los turnos de la semana del día elegido
     /reservar/c/{centro}/programar?o=…      reservar u observar un turno (y, si se pide, cada semana)
     /reservar/c/{centro}/repetir               repetir cada semana un turno que ya estaba programado
 
@@ -16,7 +16,7 @@ La oferta va en `o` (src/offers.py, Offer.key) y tiene que estar en el catálogo
 """
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Annotated
 from urllib.parse import urlencode
 
@@ -201,8 +201,10 @@ def pick_slot(
         return redirect(f"/reservar/c/{center_id}" if center else "/reservar/centros")
 
     now = datetime.now(settings.zone)
-    days = core_slots.week(now.date())
+    today = now.date()
+    days = core_slots.week_of(today, dia)
     selected = dia if dia in days else days[0]
+    last = core_slots.last_bookable_day(today)
     slots = core_slots.get_slots(conn, settings, offer, center_id, days, now)
     day_slots = [s for s in slots if s.day == selected]
     return render(
@@ -222,6 +224,10 @@ def pick_slot(
         has_data_by_day={d: any(s.day == d for s in slots) for d in days},
         fetched_at=slots_repo.oldest_fetch(conn, offer.key, center_id, days),
         stale=core_slots.needs_refresh(conn, offer, center_id, days, now),
+        prev_week=days[0] - timedelta(days=core_slots.WEEK_DAYS) if days[0] > today else None,
+        next_week=days[-1] + timedelta(days=1) if days[-1] < last else None,
+        today=today,
+        last_day=last,
     )
 
 
@@ -241,7 +247,11 @@ def refresh_slots(
     now = datetime.now(settings.zone)
     target = core_catalog.target(conn, center_id, offer)
     try:
-        core_slots.refresh_slots(conn, settings, profile.id, target, core_slots.week(now.date()), now)
+        day = date.fromisoformat(dia) if dia else None
+    except ValueError:
+        day = None
+    try:
+        core_slots.refresh_slots(conn, settings, profile.id, target, core_slots.week_of(now.date(), day), now)
     except portal.PortalError as exc:
         flash(request, f"No se pudieron consultar los turnos: {exc}")
     # Si la página lo pidió sola con fetch(), le basta con saber que ha terminado

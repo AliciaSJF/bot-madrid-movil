@@ -744,3 +744,43 @@ def test_weekly_series_of_another_profile_cannot_be_touched(client, settings):
     r = client.post("/reservas/semanal/1/parar", data={})
     assert r.status_code == 303
     assert _rows(settings, "SELECT active FROM recurrences") == [(1,)]
+
+
+# --- moverse entre semanas al reservar ---------------------------------------------
+
+def test_slots_page_moves_between_weeks(client, settings):
+    setup_house(client)
+    create_profile(client)
+    seed_centers(settings)
+    today = datetime.now(settings.zone).date()
+    page = client.get(slots_url(CHOPERA, SALA)).text
+    assert "Semana anterior" not in page  # la primera semana empieza hoy: no hay flecha hacia atrás
+    next_day = today + timedelta(days=7)
+    assert f"dia={next_day.isoformat()}" in page and "Semana siguiente" in page
+    assert 'type="date" name="dia"' in page
+
+    # Dentro de tres semanas: un turno sin abrir se puede planificar para la apertura
+    far = today + timedelta(days=17)
+    seed_slot(settings, far)
+    page = client.get(slots_url(CHOPERA, SALA, far)).text
+    assert 'aria-current="date"' in page and f"dia={far.isoformat()}&amp;hora=19:00" in page
+    assert f"dia={(today + timedelta(days=14)).isoformat()}" in page  # flecha a la semana anterior
+    r = book(client, settings, days=17)
+    assert r.headers["location"] == "/reservas"
+    conn = connect(settings.data_dir)
+    (status,) = conn.execute("SELECT status FROM jobs").fetchone()
+    conn.close()
+    assert status == "esperando_apertura"
+
+
+def test_refresh_asks_the_portal_for_the_chosen_week(client, settings, monkeypatch):
+    setup_house(client)
+    create_profile(client)
+    seed_centers(settings)
+    asked = []
+    monkeypatch.setattr("src.api.routers.booking.core_slots.refresh_slots",
+                        lambda conn, s, pid, target, days, now: asked.append(days) or True)
+    far = datetime.now(settings.zone).date() + timedelta(days=10)
+    client.post(f"/reservar/c/{CHOPERA}/turnos/huecos", data={"o": SALA.key, "dia": far.isoformat()},
+                headers={"X-Requested-With": "fetch"})
+    assert far in asked[0] and len(asked[0]) == 7
