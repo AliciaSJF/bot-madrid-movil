@@ -3,6 +3,7 @@
 {% block back_url %}{{ back }}{% endblock %}
 {% block back_label %}Volver a los turnos{% endblock %}
 {% block heading %}{{ offer.title }}{% endblock %}
+{% from "_icons.html" import repeat_icon %}
 {% block content %}
 {% set tone = {"libre": "ok", "completo": "danger"}.get(slot.status, "muted") %}
 <section class="card tcard summary tone-{{ tone }}">
@@ -29,6 +30,17 @@
 {% if existing %}
 <div class="notice">Ya tienes este turno programado ({{ STATUS_LABELS[existing.status] | lower }}).</div>
 <a class="btn btn-primary" href="/reservas">Ver en Mis reservas</a>
+{% if weekly %}
+<p class="weekly-note">{{ repeat_icon() }}<span>Se repite {{ weekly.label }}.</span></p>
+{% else %}
+<form method="post" action="/reservar/c/{{ center.portal_id }}/repetir" class="weekly-form">
+  <input type="hidden" name="o" value="{{ offer.key }}">
+  <input type="hidden" name="slot_date" value="{{ values.slot_date }}">
+  <input type="hidden" name="slot_time" value="{{ values.slot_time }}">
+  <input type="hidden" name="activity" value="{{ slot.activity }}">
+  <button class="btn btn-ghost" type="submit">{{ repeat_icon() }} Repetir cada {{ weekday_long }} a esta hora</button>
+</form>
+{% endif %}
 {% else %}
 <form method="post" action="/reservar/c/{{ center.portal_id }}/programar" class="stack confirm-form">
   <input type="hidden" name="o" value="{{ offer.key }}">
@@ -64,6 +76,16 @@
     <input type="checkbox" name="fallback_watch" value="true" {% if values.fallback_watch %}checked{% endif %}>
     <span>Si está lleno, vigilar el turno
       <small>Si después se libera una plaza, la reservo sola.</small></span>
+  </label>
+  {% endif %}
+
+  {% if weekly %}
+  <p class="weekly-note">{{ repeat_icon() }}<span>Ya se repite {{ weekly.label }}.</span></p>
+  {% else %}
+  <label class="check card">
+    <input type="checkbox" name="repeat" value="true" {% if values.repeat %}checked{% endif %}>
+    <span>Repetir cada {{ weekday_long }} a las {{ slot.time.strftime("%H:%M") }}
+      <small>Cada semana lo planifico para la apertura (49 h antes). Si no hay plaza, vigilo el turno; si ese día no hay clase, te aviso y sigo la semana siguiente.</small></span>
   </label>
   {% endif %}
 

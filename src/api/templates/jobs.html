@@ -2,6 +2,8 @@
 {% block title %}Mis reservas{% endblock %}
 {% block heading %}Mis reservas{% endblock %}
 
+{% from "_icons.html" import repeat_icon %}
+
 {% macro job_card(job) %}
 {% set tone = STATUS_TONES.get(job.status, "accent") %}
 <li class="card job tcard tone-{{ tone }}{% if not job.is_active and job.status not in ("reservado", "revisar") %} is-done{% endif %}">
@@ -12,11 +14,12 @@
   <p class="tcard-title">{{ job.offer.title }}</p>
   <p class="tcard-sub">{{ job.center }}{% if " · " in job.activity %} · {{ job.activity | activity }}{% endif %}
     {%- if job.mode == "observar" %} · {{ MODES[job.mode] | lower }}{% if job.on_free %} ({{ ON_FREE[job.on_free] | lower }}){% endif %}{% endif %}</p>
+  {% if job.recurrence_id in weekly_by_id %}<p class="weekly-note">{{ repeat_icon() }}<span>Se repite {{ weekly_by_id[job.recurrence_id].label }}</span></p>{% endif %}
   {% if job.result_message %}<p class="tcard-note">{{ job.result_message }}</p>{% endif %}
   <div class="tcard-actions">
     {% if job.is_active %}
-    <form method="post" action="/reservas/{{ job.id }}/cancelar?filtro={{ current_filter }}" onsubmit="return confirm('¿Cancelar esta programación?')">
-      <button class="btn btn-secondary" type="submit">Cancelar</button>
+    <form method="post" action="/reservas/{{ job.id }}/cancelar?filtro={{ current_filter }}" onsubmit="return confirm('¿Cancelar esta programación?{% if job.recurrence_id %} La reserva semanal sigue las demás semanas.{% endif %}')">
+      <button class="btn btn-secondary" type="submit">Cancelar{% if job.recurrence_id %} esta semana{% endif %}</button>
     </form>
     {% elif job.id in cancellable %}
     <form method="post" action="/reservas/{{ job.id }}/anular?filtro={{ current_filter }}"
@@ -34,6 +37,10 @@
 {% endmacro %}
 
 {% block content %}
+<nav class="view-switch" aria-label="Vista">
+  <a href="/reservas" aria-current="page">Lista</a>
+  <a href="/reservas/calendario">Calendario</a>
+</nav>
 <nav class="filters" aria-label="Filtrar">
   {% for key, label in filters.items() %}
   <a class="filter{% if key == current_filter %} is-active{% endif %}" href="/reservas?filtro={{ key }}"

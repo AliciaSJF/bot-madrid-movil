@@ -1,0 +1,109 @@
+{% extends "app_base.html" %}
+{% block title %}Calendario{% endblock %}
+{% block heading %}Mis reservas{% endblock %}
+
+{% from "_icons.html" import repeat_icon %}
+
+{% block content %}
+<nav class="view-switch" aria-label="Vista">
+  <a href="/reservas">Lista</a>
+  <a href="/reservas/calendario" aria-current="page">Calendario</a>
+</nav>
+
+<section class="card cal" aria-label="Calendario">
+  <div class="cal-head">
+    <a class="icon-btn" href="/reservas/calendario?mes={{ prev_month }}" aria-label="Mes anterior">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+    </a>
+    <h2 class="cal-title">{{ first | month_year }}</h2>
+    <a class="icon-btn" href="/reservas/calendario?mes={{ next_month }}" aria-label="Mes siguiente">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+    </a>
+  </div>
+  <div class="cal-grid">
+    {% for name in ["L", "M", "X", "J", "V", "S", "D"] %}<span class="cal-dow" aria-hidden="true">{{ name }}</span>{% endfor %}
+    {% for week in weeks %}{% for d in week %}
+    <a class="cal-day{% if not d.in_month %} is-out{% endif %}{% if d.day == today %} is-today{% endif %}{% if d.day == selected %} is-selected{% endif %}{% if d.day < today %} is-past{% endif %}"
+       href="/reservas/calendario?mes={{ month_key }}&dia={{ d.day.isoformat() }}"
+       aria-label="{{ d.day | long_day }}{% if d.entries %}: {{ d.entries | length }} {{ 'reserva' if d.entries | length == 1 else 'reservas' }}{% endif %}"
+       {% if d.day == selected %}aria-current="date"{% endif %}>
+      <span class="cal-num">{{ d.day.day }}</span>
+      <span class="cal-dots" aria-hidden="true">
+        {%- for e in d.entries[:3] %}<i class="cal-dot tone-{{ e.tone }}{% if e.projected %} is-projected{% endif %}"></i>{% endfor -%}
+      </span>
+    </a>
+    {% endfor %}{% endfor %}
+  </div>
+  <p class="cal-legend" aria-hidden="true">
+    <span><i class="cal-dot tone-ok"></i>Reservada</span>
+    <span><i class="cal-dot tone-accent"></i>Planificada</span>
+    <span><i class="cal-dot is-projected"></i>Semanal</span>
+  </p>
+</section>
+
+<h2 class="list-title cal-day-title">{{ selected | long_day }}</h2>
+{% if selected_entries %}
+<ul class="cards">
+  {% for e in selected_entries %}
+  {% set rule = e.projected.recurrence if e.projected else weekly_by_id.get(e.job.recurrence_id) %}
+  <li class="card tcard tone-{{ e.tone }}{% if e.projected %} is-projected{% endif %}">
+    <div class="tcard-head">
+      <span class="tcard-when">{{ e.at.strftime("%H:%M") }}</span>
+      {% if e.job %}<span class="badge badge-{{ e.job.status }}">{{ STATUS_LABELS[e.job.status] }}</span>
+      {% else %}<span class="badge badge-projected">Se planificará</span>{% endif %}
+    </div>
+    <p class="tcard-title">{{ e.title }}</p>
+    {% set source = e.job or rule %}
+    <p class="tcard-sub">{{ source.center }}{% if " · " in source.activity %} · {{ source.activity | activity }}{% endif %}
+      {%- if e.job and e.job.mode == "observar" %} · {{ MODES[e.job.mode] | lower }}{% endif %}</p>
+    {% if rule %}<p class="weekly-note">{{ repeat_icon() }}<span>Se repite {{ rule.label }}</span></p>{% endif %}
+    {% if e.job and e.job.result_message %}<p class="tcard-note">{{ e.job.result_message }}</p>{% endif %}
+    <div class="tcard-actions">
+      {% if e.job and e.job.is_active %}
+      <form method="post" action="/reservas/{{ e.job.id }}/cancelar?volver={{ here | urlencode }}"
+            onsubmit="return confirm('¿Cancelar esta programación?{% if e.job.recurrence_id %} La reserva semanal sigue las demás semanas.{% endif %}')">
+        <button class="btn btn-secondary" type="submit">Cancelar{% if e.job.recurrence_id %} esta semana{% endif %}</button>
+      </form>
+      {% elif e.projected %}
+      <form method="post" action="/reservas/semanal/{{ rule.id }}/saltar" onsubmit="return confirm('¿No reservar esta semana?')">
+        <input type="hidden" name="dia" value="{{ e.at.date().isoformat() }}">
+        <input type="hidden" name="volver" value="{{ here }}">
+        <button class="btn btn-secondary" type="submit">Saltar esta semana</button>
+      </form>
+      {% elif e.job and e.job.id in cancellable %}
+      <a class="btn btn-ghost btn-small" href="/reservas?filtro=conseguidas">Anular en Mis reservas</a>
+      {% endif %}
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="hint cal-empty">Nada este día.</p>
+{% endif %}
+
+<h2 class="section-sep">Cada semana</h2>
+{% if weekly %}
+<ul class="cards">
+  {% for rule in weekly %}
+  <li class="card tcard tone-accent">
+    <div class="tcard-head">
+      <span class="tcard-when">{{ rule.time.strftime("%H:%M") }}</span>
+      <span class="badge">{{ rule.label.split(" a las ")[0] | capitalize }}</span>
+    </div>
+    <p class="tcard-title">{{ rule.offer.title }}</p>
+    <p class="tcard-sub">{{ rule.center }}{% if " · " in rule.activity %} · {{ rule.activity | activity }}{% endif %}
+      {%- if rule.fallback_watch %} · si está lleno, vigilo{% endif %}</p>
+    <div class="tcard-actions">
+      <form method="post" action="/reservas/semanal/{{ rule.id }}/parar"
+            onsubmit="return confirm('¿Dejar de repetir {{ rule.label }}?')">
+        <input type="hidden" name="volver" value="{{ here }}">
+        <button class="btn btn-secondary" type="submit">Dejar de repetir</button>
+      </form>
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="hint cal-empty">Para reservar un turno todas las semanas, marca «Repetir cada…» al reservarlo.</p>
+{% endif %}
+{% endblock %}

@@ -51,6 +51,7 @@ class BookingForm:
     mode: str = "reservar"
     on_free: str = "reservar"
     fallback_watch: bool = True  # al reservar: si no se consigue plaza, vigilar el turno
+    repeat: bool = False  # repetir cada semana el mismo turno (src/core/recurring.py)
 
     def slot_at(self, zone: ZoneInfo) -> datetime | None:
         """Fecha y hora del turno con zona horaria, o None si no se pueden leer."""

@@ -178,6 +178,12 @@ def _run(conn: sqlite3.Connection, settings: Settings, job_id: int, clock: Clock
             clock_note = f"; reloj del portal {offset:+.1f} s" if offset is not None else ""
             _attempt(conn, job.id, "preparar", "ok", f"página lista a las {clock.now():%H:%M:%S}{clock_note}")
 
+            # Reserva semanal: ese día puede no haber turno (festivo, cambio de horario). Antes de la
+            # apertura la lista ya muestra los turnos del día, así que se mira sin pulsar nada.
+            if job.recurrence_id is not None and clock.now() < opens and _slot_missing(session, at, job.activity):
+                _attempt(conn, job.id, "turno", "no", "el turno no aparece ese día en el portal")
+                return _finish(conn, settings, job.id, "fallido", NO_SLOT_THAT_DAY)
+
             # Un carrito con algo pendiente (aunque esté caducado) bloquea añadir el turno: se mira ya,
             # antes de la hora, para no descubrirlo en el momento de pulsar (30/09 18:30)
             in_cart = False
@@ -251,6 +257,20 @@ def _prepare_with_retries(conn, job, session, username, password, day, opens, cl
             _attempt(conn, job.id, f"preparar #{n}", "error", str(exc))
             if n == PREPARE_TRIES or (clock.now() > opens and n >= 2):
                 raise
+
+
+NO_SLOT_THAT_DAY = ("Ese día no aparece el turno en el portal (¿festivo o cambio de horario?). "
+                    "La reserva semanal sigue: lo intento la semana que viene.")
+
+
+def _slot_missing(session, at, activity) -> bool:
+    """¿Seguro que el turno no está en la lista? Si no se puede leer, se sigue como siempre."""
+    try:
+        return not session.slot_state(at, activity).found
+    except portal.BrowserClosed:
+        raise
+    except portal.PortalError:
+        return False
 
 
 def _target(conn, job):

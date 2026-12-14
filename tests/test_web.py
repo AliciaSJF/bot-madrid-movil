@@ -634,3 +634,113 @@ def test_edit_profile_credentials_wait_for_running_booking(client, settings):
         assert r.status_code == 303
     finally:
         lock.release()
+
+
+# --- reserva semanal y calendario --------------------------------------------------
+
+def _rows(settings, query):
+    conn = connect(settings.data_dir)
+    try:
+        return [tuple(r) for r in conn.execute(query).fetchall()]
+    finally:
+        conn.close()
+
+
+def test_confirm_page_offers_to_repeat_every_week(client, settings):
+    setup_house(client)
+    create_profile(client)
+    seed_centers(settings)
+    day = (datetime.now(settings.zone) + timedelta(days=3)).date()
+    seed_slot(settings, day)
+    page = confirm_page(client, day).text
+    weekday = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"][day.weekday()]
+    assert 'name="repeat" value="true"' in page
+    assert f"Repetir cada {weekday} a las 19:00" in page
+
+
+def test_booking_with_repeat_creates_the_weekly_series(client, settings):
+    setup_house(client)
+    create_profile(client)
+    r = book(client, settings, days=3, repeat="true")
+    assert r.headers["location"] == "/reservas"
+    (rule,) = _rows(settings, "SELECT id, weekday, time, activity, fallback_watch, active FROM recurrences")
+    day = (datetime.now(settings.zone) + timedelta(days=3)).date()
+    assert rule[1:] == (day.weekday(), "19:00", "SALA", 0, 1)  # sin la casilla de vigilar, no vigila
+    assert _rows(settings, "SELECT recurrence_id FROM jobs") == [(rule[0],)]
+    assert "Se repite cada" in client.get("/reservas").text
+
+    # Repetir el mismo turno otra vez no crea otra serie (y el turno ya está programado)
+    book(client, settings, days=3, repeat="true")
+    assert len(_rows(settings, "SELECT id FROM recurrences")) == 1
+
+
+def test_already_planned_slot_can_become_weekly(client, settings):
+    setup_house(client)
+    create_profile(client)
+    book(client, settings, days=3)
+    day = (datetime.now(settings.zone) + timedelta(days=3)).date()
+    page = confirm_page(client, day).text
+    assert "Ya tienes este turno programado" in page and "/reservar/c/30/repetir" in page
+
+    r = client.post(f"/reservar/c/{CHOPERA}/repetir", data={
+        "o": SALA.key, "slot_date": day.isoformat(), "slot_time": "19:00", "activity": "SALA"})
+    assert r.headers["location"] == "/reservas/calendario"
+    (rule_id,) = _rows(settings, "SELECT id FROM recurrences")[0]
+    assert _rows(settings, "SELECT recurrence_id FROM jobs") == [(rule_id,)]
+    assert "Se repite cada" in confirm_page(client, day).text
+
+
+def test_calendar_shows_jobs_and_next_weeks_of_the_series(client, settings):
+    setup_house(client)
+    create_profile(client)
+    book(client, settings, days=3, repeat="true")
+    day = (datetime.now(settings.zone) + timedelta(days=3)).date()
+
+    page = client.get(f"/reservas/calendario?dia={day.isoformat()}").text
+    assert "Sala multitrabajo" in page and "Planificada" in page
+    assert "Cancelar esta semana" in page
+    assert "Dejar de repetir" in page
+
+    # Dentro de dos semanas todavía no hay job: el calendario lo muestra como «Se planificará»
+    later = day + timedelta(days=14)
+    page = client.get(f"/reservas/calendario?mes={later:%Y-%m}&dia={later.isoformat()}").text
+    assert "Se planificará" in page and "Saltar esta semana" in page
+
+    # Saltar esa semana: deja de verse y la serie no la creará
+    (rule_id,) = _rows(settings, "SELECT id FROM recurrences")[0]
+    r = client.post(f"/reservas/semanal/{rule_id}/saltar", data={"dia": later.isoformat(), "volver": "/reservas/calendario"})
+    assert r.headers["location"] == "/reservas/calendario"
+    assert ("cancelado",) in _rows(settings, "SELECT status FROM jobs")
+    page = client.get(f"/reservas/calendario?mes={later:%Y-%m}&dia={later.isoformat()}").text
+    assert "Se planificará" not in page
+
+
+def test_calendar_month_navigation_and_bad_month(client, settings):
+    setup_house(client)
+    create_profile(client)
+    assert client.get("/reservas/calendario?mes=2027-01").status_code == 200
+    page = client.get("/reservas/calendario?mes=2026-12").text
+    assert "diciembre 2026" in page and "mes=2027-01" in page and "mes=2026-11" in page
+    assert client.get("/reservas/calendario?mes=basura").status_code == 200
+
+
+def test_stop_weekly_series(client, settings):
+    setup_house(client)
+    create_profile(client)
+    book(client, settings, days=3, repeat="true")
+    (rule_id,) = _rows(settings, "SELECT id FROM recurrences")[0]
+    r = client.post(f"/reservas/semanal/{rule_id}/parar", data={})
+    assert r.headers["location"] == "/reservas/calendario"
+    assert _rows(settings, "SELECT active FROM recurrences") == [(0,)]
+    # El job de esta semana sigue planificado
+    assert _rows(settings, "SELECT status FROM jobs") != [("cancelado",)]
+
+
+def test_weekly_series_of_another_profile_cannot_be_touched(client, settings):
+    setup_house(client)
+    create_profile(client)
+    book(client, settings, days=3, repeat="true")
+    create_profile(client, "Novio")  # pasa a ser el perfil elegido
+    r = client.post("/reservas/semanal/1/parar", data={})
+    assert r.status_code == 303
+    assert _rows(settings, "SELECT active FROM recurrences") == [(1,)]

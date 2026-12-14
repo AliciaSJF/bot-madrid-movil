@@ -2,7 +2,7 @@
 
 Tres hilos:
     programador   cada TICK: lanza cada reserva 60 s antes de su apertura (o ya, si está abierta),
-                  y termina lo que ya ha pasado
+                  y termina lo que ya ha pasado; cada minuto crea las reservas semanales que tocan
     vigilante     cada watch_interval: vigilancias de plazas (modo observar)
     telegram      escucha los botones de los avisos y los «/start» de vinculación (long polling)
 
@@ -12,11 +12,12 @@ esperen (las de un mismo perfil van una detrás de otra: ver core/booking.py).
 
 import logging
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 
 from src.config import Settings
 from src.core import booking as core_booking
+from src.core import recurring as core_recurring
 from src.core import watch as core_watch
 from src.core.telegram_actions import handle_callback
 from src.db import jobs as jobs_repo
@@ -30,6 +31,7 @@ log = logging.getLogger(__name__)
 ENABLED = True
 TICK_S = 2
 TELEGRAM_RETRY_S = 30
+RECURRING_EVERY = timedelta(seconds=60)
 
 
 class Worker:
@@ -39,6 +41,7 @@ class Worker:
         self._running: set[int] = set()
         self._running_lock = threading.Lock()
         self.telegram_listening = False
+        self._next_recurring: datetime | None = None
 
     # --- reservas ------------------------------------------------------------
 
@@ -93,6 +96,10 @@ class Worker:
         conn = connect(self.settings.data_dir)
         try:
             core_watch.expire_past(conn, self.settings, now)
+            if self._next_recurring is None or now >= self._next_recurring:
+                self._next_recurring = now + RECURRING_EVERY
+                for job_id in core_recurring.materialize(conn, self.settings, now):
+                    log.info("Reserva semanal: creada la reserva %s", job_id)
             for job in jobs_repo.list_active(conn):
                 if job.mode != "reservar" or job.status == "reservando":
                     continue

@@ -42,6 +42,7 @@ class Job:
     status: str
     result_message: str | None = None
     fallback_watch: bool = False  # modo reservar: si no se consigue plaza, pasar a vigilar el turno
+    recurrence_id: int | None = None  # creado por una reserva semanal (src/db/recurrences.py)
 
     @property
     def is_active(self) -> bool:
@@ -71,6 +72,7 @@ def _from_row(row: sqlite3.Row) -> Job:
         status=row["status"],
         result_message=row["result_message"],
         fallback_watch=bool(row["fallback_watch"]),
+        recurrence_id=row["recurrence_id"],
     )
 
 
@@ -86,14 +88,15 @@ def create_job(
     on_free: str | None,
     source_job_id: int | None = None,
     fallback_watch: bool = False,
+    recurrence_id: int | None = None,
 ) -> int:
     if slot_at.tzinfo is None:
         raise ValueError("slot_at debe llevar zona horaria")
     now = datetime.now(UTC).isoformat()
     cur = conn.execute(
         "INSERT INTO jobs (profile_id, center_id, center, activity, offer, slot_at, mode, on_free, dry_run, "
-        "status, created_at, updated_at, source_job_id, fallback_watch) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', ?, ?, ?, ?)",
+        "status, created_at, updated_at, source_job_id, fallback_watch, recurrence_id) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', ?, ?, ?, ?, ?)",
         (
             profile_id,
             center_id,
@@ -108,6 +111,7 @@ def create_job(
             now,
             source_job_id,
             int(fallback_watch and mode == "reservar"),
+            recurrence_id,
         ),
     )
     return cur.lastrowid
@@ -136,6 +140,32 @@ def find_active_for_slot(
         (profile_id, center_id, offer.key, slot_at.astimezone(UTC).isoformat(), activity, *ACTIVE_STATUSES),
     ).fetchone()
     return _from_row(row) if row else None
+
+
+def find_taken_slot(
+    conn: sqlite3.Connection, profile_id: int, center_id: int, offer: Offer, slot_at: datetime, activity: str
+) -> Job | None:
+    """Job del perfil que ya cubre ese turno: activo o con la reserva conseguida."""
+    statuses = (*ACTIVE_STATUSES, "reservado", "revisar")
+    row = conn.execute(
+        f"SELECT * FROM jobs WHERE profile_id = ? AND center_id = ? AND offer = ? AND slot_at = ? AND activity = ? "
+        f"AND status IN ({', '.join('?' * len(statuses))}) ORDER BY id LIMIT 1",
+        (profile_id, center_id, offer.key, slot_at.astimezone(UTC).isoformat(), activity, *statuses),
+    ).fetchone()
+    return _from_row(row) if row else None
+
+
+def recurrence_has_job(conn: sqlite3.Connection, recurrence_id: int, slot_at: datetime) -> bool:
+    """¿La serie ya creó un job para ese día (en cualquier estado, también cancelado)?"""
+    row = conn.execute(
+        "SELECT 1 FROM jobs WHERE recurrence_id = ? AND slot_at = ? LIMIT 1",
+        (recurrence_id, slot_at.astimezone(UTC).isoformat()),
+    ).fetchone()
+    return row is not None
+
+
+def set_recurrence(conn: sqlite3.Connection, job_id: int, recurrence_id: int) -> None:
+    conn.execute("UPDATE jobs SET recurrence_id = ? WHERE id = ?", (recurrence_id, job_id))
 
 
 def get_job(conn: sqlite3.Connection, job_id: int) -> Job | None:

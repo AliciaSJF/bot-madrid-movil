@@ -851,3 +851,41 @@ def test_already_booked_with_expired_cart_keeps_trying(settings, sent):
 def test_expired_result_page_is_never_a_success():
     page = "cancel Expirado Daoíz y Velarde Carrito 8125509514 SALA MUSCULACION Total 0,00 € Salir"
     assert classify_confirmation("https://x/VentaServicios/CarritoResultado", page, None).status == "fallido"
+
+
+# --- reservas semanales --------------------------------------------------------
+
+def make_weekly_job(settings):
+    from src.db import recurrences as recurrences_repo
+
+    conn = connect(settings.data_dir)
+    rule_id = recurrences_repo.create(conn, 1, 58, "Daoíz y Velarde", "Nado libre · Calle central", POOL,
+                                      SLOT.weekday(), SLOT.time(), True)
+    job_id = jobs_repo.create_job(conn, 1, 58, "Daoíz y Velarde", "Nado libre · Calle central", POOL, SLOT,
+                                  "reservar", None, fallback_watch=True, recurrence_id=rule_id)
+    conn.commit()
+    conn.close()
+    return job_id
+
+
+def test_weekly_booking_skips_a_day_without_the_slot(settings, sent):
+    clock = FakeClock(OPENS - timedelta(seconds=60))
+    session = FakeSession(clock, state=SlotState(False, False, None, None))
+    job_id = make_weekly_job(settings)
+    assert run(settings, job_id, session, clock) == "fallido"
+    assert session.click_times == []  # ni un clic: ese día no hay turno
+    job, attempts = job_of(settings, job_id)
+    assert job.result_message == core_booking.NO_SLOT_THAT_DAY
+    assert attempts[-1].action == "turno"
+    text, buttons = sent[-1]
+    assert "no aparece el turno" in text and buttons is None
+    conn = connect(settings.data_dir)
+    assert len(jobs_repo.list_jobs(conn, 1)) == 1  # sin vigilancia: no hay turno que vigilar
+    conn.close()
+
+
+def test_weekly_booking_with_the_slot_books_as_usual(settings, sent):
+    clock = FakeClock(OPENS - timedelta(seconds=60))
+    session = FakeSession(clock)
+    assert run(settings, make_weekly_job(settings), session, clock) == "reservado"
+    assert session.click_times[0] == OPENS

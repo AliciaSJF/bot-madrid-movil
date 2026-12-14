@@ -36,6 +36,8 @@ Reserva entradas de uso libre y clases abiertas de polideportivos municipales de
 - Telegram: un bot para la casa; vincular chat con código de un solo uso (15 min, `/start` leído por `getUpdates`, sin webhook). Sin plaza → [👀 Observar] [Ignorar]; vigilancia `avisar` → [Reservar ahora]. `notify()` nunca lanza ni lleva datos sensibles.
 - Editar perfil: contraseña vacía = no cambia; cambiar email/contraseña → estado «Sin probar» (si cambia email se borra la sesión); bloqueado con una reserva en marcha (`profile_lock`).
 - **Precarga** (`src/core/prefetch.py`): al elegir perfil, probar conexión o abrir Reservar; solo con conexión `ok`. Nada de precarga ni vigilancias ±2 min alrededor de una apertura.
+- **Reserva semanal** (`recurrences`, `src/core/recurring.py`): casilla «Repetir cada <día> a las <hora>» al reservar (o botón si el turno ya estaba programado). El programador, cada minuto, crea un job normal `reservar` (con `jobs.recurrence_id`) para cada semana que empieza en ≤ 7 días y aún no ha abierto; nunca para un turno ya abierto. Antes de la apertura, si el turno no aparece ese día → `fallido` sin pulsar y aviso (festivo/cambio de horario). Cancelar un job = saltar esa semana (no se recrea); «Dejar de repetir» no toca lo ya planificado.
+- **Calendario** (`/reservas/calendario`): mes con jobs (sin cancelados/anulados) y semanas futuras de las series aún sin job («Se planificará», «Saltar esta semana»), y la lista de series.
 - Anular desde la app: solo uso libre.
 - `dry_run` eliminado: la columna queda para historial; jobs de prueba antiguos se cancelan.
 
@@ -78,6 +80,7 @@ Reserva entradas de uso libre y clases abiertas de polideportivos municipales de
 - Plazos de anulación (24 h / 2 h / 10 min: información contradictoria). El bot aún no anula solo.
 - Cuándo se activa la verificación de login. Si las 49 h son de reloj real o de pared (cambio de hora).
 - Horas alternativas (`alt_times`): sin hacer.
+- Que antes de la apertura la lista de `AltaEventos` muestre siempre los turnos del día (base de la comprobación de la reserva semanal; observado que los días sin abrir salen con libres = aforo).
 
 ## Convenciones técnicas
 

@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS {name} (
     result_message TEXT,
     source_job_id INTEGER REFERENCES jobs(id),
     fallback_watch INTEGER NOT NULL DEFAULT 0,
+    recurrence_id INTEGER REFERENCES recurrences(id) ON DELETE SET NULL,
     created_at  TEXT NOT NULL,
     updated_at  TEXT
 );
@@ -88,6 +89,23 @@ CREATE TABLE IF NOT EXISTS favorites (
     PRIMARY KEY (profile_id, portal_id)
 );
 
+-- Reservas que se repiten cada semana: mismo turno (día de la semana + hora, en Madrid).
+-- El programador crea con antelación un job normal por cada semana (jobs.recurrence_id).
+CREATE TABLE IF NOT EXISTS recurrences (
+    id          INTEGER PRIMARY KEY,
+    profile_id  INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    center_id   INTEGER NOT NULL REFERENCES centers(portal_id),
+    center      TEXT NOT NULL,
+    activity    TEXT NOT NULL DEFAULT '',
+    offer       TEXT NOT NULL,
+    weekday     INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+    time        TEXT NOT NULL,
+    fallback_watch INTEGER NOT NULL DEFAULT 1,
+    active      INTEGER NOT NULL DEFAULT 1,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
 {jobs}
 
 CREATE INDEX IF NOT EXISTS idx_jobs_profile ON jobs(profile_id, slot_at);
@@ -143,6 +161,7 @@ MIGRATIONS = [
     ("profiles", "home_center_id", "INTEGER REFERENCES centers(portal_id) ON DELETE SET NULL"),
     ("jobs", "fallback_watch", "INTEGER NOT NULL DEFAULT 0"),
     ("profiles", "pay_with_wallet", "INTEGER NOT NULL DEFAULT 1"),
+    ("jobs", "recurrence_id", "INTEGER REFERENCES recurrences(id) ON DELETE SET NULL"),
 ]
 
 # Versión del esquema (PRAGMA user_version) tras los cambios que no son solo añadir columnas

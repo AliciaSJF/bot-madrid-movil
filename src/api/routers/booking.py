@@ -9,7 +9,8 @@
     /reservar/c/{centro}/atajo                 añadir o quitar una oferta de los atajos
     /reservar/c/{centro}/turnos?o=…&dia=…   semana y turnos de la oferta
     /reservar/c/{centro}/turnos/huecos         traer los turnos de la semana del portal
-    /reservar/c/{centro}/programar?o=…      reservar u observar un turno
+    /reservar/c/{centro}/programar?o=…      reservar u observar un turno (y, si se pide, cada semana)
+    /reservar/c/{centro}/repetir               repetir cada semana un turno que ya estaba programado
 
 La oferta va en `o` (src/offers.py, Offer.key) y tiene que estar en el catálogo guardado del centro.
 """
@@ -33,6 +34,7 @@ from src.core.prefetch import schedule_prefetch
 from src.db import catalog as catalog_repo
 from src.db import centers as centers_repo
 from src.db import jobs as jobs_repo
+from src.db import recurrences as recurrences_repo
 from src.db import slots as slots_repo
 from src.offers import SECTION_LABELS, SECTIONS, Offer
 from src.worker.scheduler import current_worker
@@ -286,7 +288,8 @@ def confirm_form(
         return redirect(slots_url(center_id, offer, dia))
     form = BookingForm(slot_date=dia.isoformat(), slot_time=f"{hora:%H:%M}", mode=mode_for(slot.status))
     existing = _existing_job(conn, settings, profile.id, center_id, offer, slot)
-    return _render_confirm(request, profile, center, offer, slot, form, existing=existing)
+    weekly = _weekly(conn, profile.id, center_id, offer, slot)
+    return _render_confirm(request, profile, center, offer, slot, form, existing=existing, weekly=weekly)
 
 
 @router.post("/c/{center_id:int}/programar")
@@ -303,12 +306,13 @@ def confirm_submit(
     activity: Annotated[str, Form()] = "",
     on_free: Annotated[str, Form()] = "reservar",
     fallback_watch: Annotated[bool, Form()] = False,
+    repeat: Annotated[bool, Form()] = False,
 ) -> Response:
     center = centers_repo.get_center(conn, center_id)
     offer = _offer(conn, center_id, o)
     if center is None or offer is None:
         return redirect(f"/reservar/c/{center_id}")
-    form = BookingForm(slot_date, slot_time, mode, on_free, fallback_watch)
+    form = BookingForm(slot_date, slot_time, mode, on_free, fallback_watch, repeat)
 
     error = form.validate(settings.zone)
     slot_at = form.slot_at(settings.zone)
@@ -321,7 +325,8 @@ def confirm_submit(
         error = STATUS_CHANGED.get(slot.status, "Ese turno ya no se puede programar.")
         form.mode = mode_for(slot.status)
     if error:
-        return _render_confirm(request, profile, center, offer, slot, form, error, 400)
+        weekly = _weekly(conn, profile.id, center_id, offer, slot)
+        return _render_confirm(request, profile, center, offer, slot, form, error, 400, weekly=weekly)
     if _existing_job(conn, settings, profile.id, center_id, offer, slot) is not None:
         flash(request, "Ya tenías ese turno programado: está en Mis reservas.")
         return redirect("/reservas")
@@ -348,12 +353,63 @@ def confirm_submit(
                    "el turno. Te aviso por Telegram con el resultado.")
     else:
         message = "Reservando ahora: en unos segundos verás aquí si se ha confirmado (y te llegará por Telegram)."
+    if form.repeat:
+        # En modo observar no hay casilla de vigilar: las semanas siguientes vigilan si no hay plaza
+        rule = _start_weekly(conn, profile.id, center, offer, slot, form.fallback_watch or form.mode == "observar")
+        jobs_repo.set_recurrence(conn, job_id, rule.id)
+        message += f" Se repetirá {rule.label}: cada semana lo planifico para la apertura."
     conn.commit()
     worker = current_worker()
     if form.mode == "reservar" and slot.status != "sin_abrir" and worker is not None:
         worker.start_booking(job_id)  # ya está abierto: sin esperar a la siguiente vuelta del programador
     flash(request, message)
     return redirect("/reservas")
+
+
+@router.post("/c/{center_id:int}/repetir")
+def repeat_existing(
+    request: Request,
+    conn: HouseConn,
+    profile: CurrentProfile,
+    settings: SettingsDep,
+    center_id: int,
+    slot_date: Annotated[str, Form()],
+    slot_time: Annotated[str, Form()],
+    o: Annotated[str, Form()] = "",
+    activity: Annotated[str, Form()] = "",
+) -> Response:
+    """Un turno que ya estaba programado (o reservado) pasa a repetirse cada semana."""
+    center = centers_repo.get_center(conn, center_id)
+    offer = _offer(conn, center_id, o)
+    if center is None or offer is None:
+        return redirect(f"/reservar/c/{center_id}")
+    slot_at = BookingForm(slot_date, slot_time).slot_at(settings.zone)
+    slot = _slot_view(conn, settings, offer, center_id, slot_at.date(), slot_at.time(), activity) if slot_at else None
+    if slot is None:
+        flash(request, "Ese turno ya no aparece: elige otro.")
+        return redirect(slots_url(center_id, offer))
+    rule = _start_weekly(conn, profile.id, center, offer, slot, fallback_watch=True)
+    start = core_slots.slot_start(slot.day, slot.time, settings.zone)
+    job = jobs_repo.find_taken_slot(conn, profile.id, center_id, offer, start, slot.activity)
+    if job is not None and job.recurrence_id is None:
+        jobs_repo.set_recurrence(conn, job.id, rule.id)
+    conn.commit()
+    flash(request, f"Se repetirá {rule.label}: cada semana lo planifico para la apertura.")
+    return redirect("/reservas/calendario")
+
+
+def _weekly(conn, profile_id: int, center_id: int, offer: Offer, slot) -> recurrences_repo.Recurrence | None:
+    return recurrences_repo.find_active(conn, profile_id, center_id, offer, slot.activity, slot.day.weekday(), slot.time)
+
+
+def _start_weekly(conn, profile_id: int, center, offer: Offer, slot, fallback_watch: bool) -> recurrences_repo.Recurrence:
+    """La serie semanal de ese turno: la que ya hubiera activa o una nueva."""
+    rule = _weekly(conn, profile_id, center.portal_id, offer, slot)
+    if rule is None:
+        rule_id = recurrences_repo.create(conn, profile_id, center.portal_id, center.name, slot.activity, offer,
+                                          slot.day.weekday(), slot.time, fallback_watch)
+        rule = recurrences_repo.get(conn, rule_id)
+    return rule
 
 
 # Qué se puede hacer con un turno según su estado: con plaza o sin abrir, reservar; completo, observar
@@ -385,7 +441,7 @@ def _slot_view(
 
 def _render_confirm(
     request, profile, center, offer, slot, form: BookingForm, error: str | None = None, status_code=200,
-    existing: jobs_repo.Job | None = None,
+    existing: jobs_repo.Job | None = None, weekly: recurrences_repo.Recurrence | None = None,
 ) -> Response:
     return render(
         request,
@@ -400,4 +456,6 @@ def _render_confirm(
         error=error,
         values=form.values(),
         existing=existing,
+        weekly=weekly,
+        weekday_long=recurrences_repo.WEEKDAYS_LONG[slot.day.weekday()],
     )

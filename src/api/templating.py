@@ -24,6 +24,11 @@ MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", 
 
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 
+# Color de la franja de cada reserva en «Mis reservas» y del punto en el calendario (por defecto, el de
+# acento: en curso)
+STATUS_TONES = {"reservado": "ok", "avisado": "ok", "prueba_ok": "ok", "fallido": "danger", "expirado": "danger",
+                "revisar": "warn", "cancelado": "muted", "anulado": "muted"}
+
 
 @pass_context
 def format_slot(context, dt: datetime) -> str:
@@ -44,6 +49,11 @@ def day_month(d: date) -> str:
 def long_day(d: date) -> str:
     """«martes 15 de diciembre»."""
     return f"{WEEKDAYS_LONG[d.weekday()]} {d.day} de {MONTHS_LONG[d.month - 1]}"
+
+
+def month_year(d: date) -> str:
+    """«diciembre 2026»."""
+    return f"{MONTHS_LONG[d.month - 1]} {d.year}"
 
 
 def time_until(moment: datetime) -> str:
@@ -84,15 +94,14 @@ templates.env.filters["weekday"] = weekday_short
 templates.env.filters["day_month"] = day_month
 templates.env.filters["long_day"] = long_day
 templates.env.filters["until"] = time_until
+templates.env.filters["month_year"] = month_year
 templates.env.globals.update(
     static_url=static_url,
     SECTION_LABELS=SECTION_LABELS,
     MODES=jobs_repo.MODES,
     ON_FREE=jobs_repo.ON_FREE,
     STATUS_LABELS=jobs_repo.STATUS_LABELS,
-    # Color de la franja de cada reserva en «Mis reservas» (por defecto, el de acento: en curso)
-    STATUS_TONES={"reservado": "ok", "avisado": "ok", "prueba_ok": "ok", "fallido": "danger", "expirado": "danger",
-                  "revisar": "warn", "cancelado": "muted", "anulado": "muted"},
+    STATUS_TONES=STATUS_TONES,
 )
 
 
