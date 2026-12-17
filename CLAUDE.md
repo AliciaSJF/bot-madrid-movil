@@ -2,13 +2,11 @@
 
 Reserva entradas de uso libre y clases abiertas de polideportivos municipales de Madrid vía el portal web (`https://deportesweb.madrid.es/DeportesWeb/Login`), sin la app Madrid Móvil. Uso doméstico (2 personas). Web FastAPI + Jinja (PWA) + Telegram, en Docker. Si algo de aquí choca con el repo o el portal, para y pregunta.
 
-**Fork:** la autora original lo corre en su Raspberry Pi con sus cuentas y su bot de Telegram; este fork corre en el homelab con cuentas y bot propios (solo chocarían si compartieran token de Telegram o cuenta del portal). Interés principal: centro «La Fundi» → sala de musculación, Pilates, Baloncesto acondicionamiento.
+## Despliegue
 
-## Despliegue (homelab)
-
-- Stack: `/srv/docker/stacks/bot-madrid-movil/` (`docker-compose.yml` + `.env` con el token de Telegram). Datos: `/srv/docker/volumes/bot-madrid-movil/`. Construir: `docker compose up -d --build`.
-- Puerto solo en `127.0.0.1:8487`; acceso por Tailscale: `sudo tailscale serve --bg --https=8443 http://127.0.0.1:8487` (HTTPS, necesario para la PWA; el `:443` es de otra app). No exponer a internet.
-- `data/` del repo es de root: para la CLI usar `DATA_DIR=/srv/docker/volumes/bot-madrid-movil`. El `.env` del repo no lleva token de Telegram (no tener dos copias escuchando el mismo bot).
+- Raspberry Pi de casa (arm64, poca RAM) con Docker + docker-compose (`TZ=Europe/Madrid`, `restart: unless-stopped`, puerto 8487): `docker compose up -d --build`. La BD se migra sola al arrancar; copia de `data/bot.db` antes de actualizar.
+- Acceso desde fuera de casa por VPN tipo Tailscale (HTTPS hace falta para instalar la PWA). No exponer la web a internet.
+- Dos copias del bot (p. ej. PC y Pi) no pueden compartir token de Telegram ni cuenta del portal estando encendidas a la vez.
 
 ## Reglas
 
