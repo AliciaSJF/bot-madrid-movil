@@ -1,0 +1,155 @@
+{% extends "app_base.html" %}
+{% block title %}{{ center.name }}{% endblock %}
+{% block heading %}Reservar{% endblock %}
+
+{% macro offer_card(offer) %}
+{% set on = offer.key in shortcut_keys %}
+<div class="card tcard is-click" role="link" tabindex="0" data-href="/reservar/c/{{ center.portal_id }}/turnos?o={{ offer.key | urlencode }}"
+     data-key="{{ offer.key }}" data-search="{{ offer.title }} {{ offer.category }}">
+  <span class="tcard-title">{{ offer.title }}</span>
+  <form method="post" action="/reservar/c/{{ center.portal_id }}/atajo" class="shortcut-form">
+    <input type="hidden" name="o" value="{{ offer.key }}">
+    <input type="hidden" name="on" value="{{ 'false' if on else 'true' }}">
+    <button class="fav star" type="submit" aria-pressed="{{ 'true' if on else 'false' }}" aria-label="Atajo: {{ offer.title }}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>
+    </button>
+  </form>
+</div>
+{% endmacro %}
+
+{% block content %}
+<div class="card tcard tone-accent center-card">
+  <div class="tcard-head">
+    <div class="tcard-main">
+      <span class="eyebrow">{{ "Tu centro principal" if is_home else "Centro deportivo" }}</span>
+      <h2 class="tcard-title tcard-title-lg">{{ center.name }}</h2>
+    </div>
+    <a class="btn btn-tonal btn-small" href="/reservar/centros">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4L3 8l4 4M3 8h13M17 20l4-4-4-4M21 16H8"/></svg>
+      Cambiar
+    </a>
+  </div>
+  {% if not is_home %}
+  <form method="post" action="/reservar/c/{{ center.portal_id }}/principal">
+    <button class="link-btn" type="submit">Hacer que sea mi centro principal</button>
+  </form>
+  {% endif %}
+</div>
+
+{% if sections %}
+<section id="shortcuts" {% if not shortcuts %}hidden{% endif %}>
+  <h2 class="list-title">Tus atajos</h2>
+  <div class="cards" id="shortcut-list">
+    {% for offer in shortcuts %}{{ offer_card(offer) }}{% endfor %}
+  </div>
+</section>
+<p class="hint shortcut-hint" id="shortcut-hint" {% if shortcuts %}hidden{% endif %}>
+  Pulsa la estrella de una actividad para tenerla aquí arriba.
+</p>
+
+{% if offer_count > 8 %}
+<input class="search" type="search" id="offer-search" placeholder="Buscar actividad" aria-label="Buscar actividad" autocomplete="off">
+{% endif %}
+
+<div id="catalog">
+{% for section in sections %}
+<section class="offer-section">
+  <h2 class="section-sep">{{ section.label }}</h2>
+  {% if section.direct %}
+  <div class="cards offer-group">
+    {% for offer in section.direct %}{{ offer_card(offer) }}{% endfor %}
+  </div>
+  {% endif %}
+  {% for category, offers in section.categories.items() %}
+  <div class="offer-group">
+    <h3 class="cat-title">{{ category }} <span class="cat-count">{{ offers | length }}</span></h3>
+    <div class="cards">
+      {% for offer in offers %}{{ offer_card(offer) }}{% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+</section>
+{% endfor %}
+</div>
+<p class="empty" id="no-offers" hidden>Ninguna actividad coincide.</p>
+
+<form method="post" action="/reservar/c/{{ center.portal_id }}/actualizar" class="refresh refresh-form">
+  <button class="btn btn-ghost btn-small" type="submit">Actualizar actividades</button>
+  {% if fetched_at %}<p class="hint">Consultado: {{ fetched_at | slot }}</p>{% endif %}
+  <p class="hint refresh-status" hidden>Consultando el portal… (puede tardar un minuto)</p>
+</form>
+{% else %}
+<section class="card first-sync">
+  <h2 class="section-title">¿Qué se puede reservar aquí?</h2>
+  <p>Trae del portal las clases abiertas y las entradas de uso libre de {{ center.name }}.
+     Tarda hasta un minuto (abre cada categoría) y después se actualiza sola cada día.</p>
+  <form method="post" action="/reservar/c/{{ center.portal_id }}/actualizar" class="refresh-form">
+    <button class="btn btn-primary" type="submit">Traer actividades</button>
+    <p class="hint refresh-status" hidden>Consultando el portal… (puede tardar un minuto)</p>
+  </form>
+</section>
+{% endif %}
+
+<script>
+  document.querySelectorAll(".refresh-form").forEach((form) => {
+    form.addEventListener("submit", () => {
+      const button = form.querySelector("button");
+      button.disabled = true;
+      button.textContent = "Consultando el portal…";
+      const status = form.querySelector(".refresh-status");
+      if (status) status.hidden = false;
+    });
+  });
+
+  // Atajo sin recargar: la estrella cambia al momento y la tarjeta se copia arriba (o se quita de arriba)
+  const shortcutList = document.getElementById("shortcut-list");
+  const catalog = document.getElementById("catalog");
+  const bindStar = (form) => {
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const input = form.querySelector("[name=on]");
+      const res = await fetch(form.action, { method: "POST", body: new FormData(form), headers: { "X-Requested-With": "fetch" } });
+      if (!res.ok) return form.submit();
+      const nowOn = input.value === "true";
+      const key = form.o.value;
+      document.querySelectorAll(`.shortcut-form input[name=o][value="${CSS.escape(key)}"]`).forEach((o) => {
+        o.form.querySelector(".star").setAttribute("aria-pressed", String(nowOn));
+        o.form.querySelector("[name=on]").value = String(!nowOn);
+      });
+      if (!shortcutList) return;
+      const top = [...shortcutList.children].find((c) => c.dataset.key === key);
+      if (nowOn && !top) {
+        const source = [...catalog.querySelectorAll(".tcard")].find((c) => c.dataset.key === key);
+        if (source) {
+          const copy = source.cloneNode(true);
+          copy.hidden = false;
+          bindStar(copy.querySelector(".shortcut-form"));
+          shortcutList.append(copy);
+        }
+      } else if (!nowOn && top) {
+        top.remove();
+      }
+      const any = shortcutList.children.length > 0;
+      document.getElementById("shortcuts").hidden = !any;
+      document.getElementById("shortcut-hint").hidden = any;
+    });
+  };
+  document.querySelectorAll(".shortcut-form").forEach(bindStar);
+
+  // Buscar actividad sin tildes: oculta tarjetas y las categorías o secciones que se quedan vacías
+  const search = document.getElementById("offer-search");
+  if (search) {
+    const norm = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+    const cards = [...catalog.querySelectorAll(".tcard")];
+    cards.forEach((card) => (card.dataset.search = norm(card.dataset.search)));
+    search.addEventListener("input", () => {
+      const q = norm(search.value.trim());
+      cards.forEach((card) => (card.hidden = q !== "" && !card.dataset.search.includes(q)));
+      const visible = (el) => [...el.querySelectorAll(".tcard")].some((c) => !c.hidden);
+      catalog.querySelectorAll(".offer-group").forEach((group) => (group.hidden = !visible(group)));
+      catalog.querySelectorAll(".offer-section").forEach((section) => (section.hidden = !visible(section)));
+      document.getElementById("no-offers").hidden = visible(catalog);
+    });
+  }
+</script>
+{% endblock %}

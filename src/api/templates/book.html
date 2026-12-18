@@ -1,0 +1,108 @@
+{% extends "app_base.html" %}
+{% block title %}{{ offer.title }}{% endblock %}
+{% block back_url %}{{ back }}{% endblock %}
+{% block back_label %}Volver a los turnos{% endblock %}
+{% block heading %}{{ offer.title }}{% endblock %}
+{% from "_icons.html" import repeat_icon %}
+{% block content %}
+{% set tone = {"libre": "ok", "completo": "danger"}.get(slot.status, "muted") %}
+<section class="card tcard summary tone-{{ tone }}">
+  <span class="eyebrow">{{ center.name }}</span>
+  <span class="tcard-head">
+    <span class="summary-time">{{ slot.time.strftime("%H:%M") }}</span>
+    {% if slot.status == "libre" %}<span class="pill pill-ok">{{ slot.free }} {{ "libre" if slot.free == 1 else "libres" }}</span>
+    {% elif slot.status == "completo" %}<span class="pill pill-danger">Completo</span>
+    {% elif slot.status == "sin_abrir" %}<span class="pill pill-muted">Sin abrir</span>
+    {% else %}<span class="pill pill-muted">Empezado</span>{% endif %}
+  </span>
+  <span class="tcard-title">{{ slot.day | long_day }}</span>
+  <span class="tcard-sub">
+    {%- if " · " in slot.activity %}{{ slot.activity | activity }} · {% endif -%}
+    {%- if slot.status == "libre" %}{{ slot.free }} de {{ slot.total }} plazas libres
+    {%- elif slot.status == "completo" %}{{ slot.total }} plazas ocupadas
+    {%- elif slot.status == "sin_abrir" %}abre {{ slot.opens_at | slot }} ({{ slot.opens_at | until }})
+    {%- else %}ya ha empezado{% endif -%}
+  </span>
+</section>
+
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+
+{% if existing %}
+<div class="notice">Ya tienes este turno programado ({{ STATUS_LABELS[existing.status] | lower }}).</div>
+<a class="btn btn-primary" href="/reservas">Ver en Mis reservas</a>
+{% if weekly %}
+<p class="weekly-note">{{ repeat_icon() }}<span>Se repite {{ weekly.label }}.</span></p>
+{% else %}
+<form method="post" action="/reservar/c/{{ center.portal_id }}/repetir" class="weekly-form">
+  <input type="hidden" name="o" value="{{ offer.key }}">
+  <input type="hidden" name="slot_date" value="{{ values.slot_date }}">
+  <input type="hidden" name="slot_time" value="{{ values.slot_time }}">
+  <input type="hidden" name="activity" value="{{ slot.activity }}">
+  <button class="btn btn-ghost" type="submit">{{ repeat_icon() }} Repetir cada {{ weekday_long }} a esta hora</button>
+</form>
+{% endif %}
+{% else %}
+<form method="post" action="/reservar/c/{{ center.portal_id }}/programar" class="stack confirm-form">
+  <input type="hidden" name="o" value="{{ offer.key }}">
+  <input type="hidden" name="slot_date" value="{{ values.slot_date }}">
+  <input type="hidden" name="slot_time" value="{{ values.slot_time }}">
+  <input type="hidden" name="activity" value="{{ slot.activity }}">
+  <input type="hidden" name="mode" value="{{ values.mode }}">
+
+  {% if values.mode == "observar" %}
+  <div class="explain">
+    <p class="explain-title">Observar el turno</p>
+    <p>Miro el turno cada poco hasta que empiece. Si se libera una plaza…</p>
+  </div>
+  <fieldset>
+    <legend class="visually-hidden">Si se libera una plaza</legend>
+    <div class="segmented">
+      {% for key, label in ON_FREE.items() %}
+      <label><input type="radio" name="on_free" value="{{ key }}" {% if values.on_free == key %}checked{% endif %}><span>{{ "La reservo sola" if key == "reservar" else "Solo te aviso" }}</span></label>
+      {% endfor %}
+    </div>
+  </fieldset>
+  {% else %}
+  <div class="explain">
+    {% if slot.status == "sin_abrir" %}
+    <p class="explain-title">Reservar en la apertura</p>
+    <p>Lo intento justo cuando abra, {{ slot.opens_at | slot }}. Te aviso por Telegram con el resultado.</p>
+    {% else %}
+    <p class="explain-title">Reservar ahora</p>
+    <p>Hay plazas: lo reservo en cuanto pulses. Te aviso por Telegram con el resultado.</p>
+    {% endif %}
+  </div>
+  <label class="check card">
+    <input type="checkbox" name="fallback_watch" value="true" {% if values.fallback_watch %}checked{% endif %}>
+    <span>Si está lleno, vigilar el turno
+      <small>Si después se libera una plaza, la reservo sola.</small></span>
+  </label>
+  {% endif %}
+
+  {% if weekly %}
+  <p class="weekly-note">{{ repeat_icon() }}<span>Ya se repite {{ weekly.label }}.</span></p>
+  {% else %}
+  <label class="check card">
+    <input type="checkbox" name="repeat" value="true" {% if values.repeat %}checked{% endif %}>
+    <span>Repetir cada {{ weekday_long }} a las {{ slot.time.strftime("%H:%M") }}
+      <small>Cada semana lo planifico para la apertura (49 h antes). Si no hay plaza, vigilo el turno; si ese día no hay clase, te aviso y sigo la semana siguiente.</small></span>
+  </label>
+  {% endif %}
+
+  <p class="pay-note">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h3"/></svg>
+    {% if profile.pay_with_wallet %}
+    <span>Con tu abono; si no lo cubre, con el monedero. Nunca con tarjeta. <a href="/perfil">Cambiar</a></span>
+    {% else %}
+    <span>Solo con abono: si hay que pagar, no confirmo y te aviso. <a href="/perfil">Cambiar</a></span>
+    {% endif %}
+  </p>
+
+  <div class="sticky-actions">
+    <button class="btn btn-primary" type="submit">
+      {% if values.mode == "observar" %}Observar el turno{% elif slot.status == "sin_abrir" %}Planificar reserva{% else %}Reservar ahora{% endif %}
+    </button>
+  </div>
+</form>
+{% endif %}
+{% endblock %}
