@@ -28,6 +28,7 @@ from datetime import datetime, timedelta
 from src import portal
 from src.config import Settings
 from src.core import slots as core_slots
+from src.core.catalog import target as target_of
 from src.db import crypto
 from src.db import jobs as jobs_repo
 from src.db import profiles as profiles_repo
@@ -79,8 +80,7 @@ class Clock:
 def slot_label(settings: Settings, job: jobs_repo.Job) -> str:
     start = job.slot_at.astimezone(settings.zone)
     lane = f" · {job.activity.split(' · ', 1)[1]}" if " · " in job.activity else ""
-    service = jobs_repo.SERVICES[job.service]
-    return f"{service} · {job.center}{lane} · {short_day(start)} {start:%H:%M}"
+    return f"{job.offer.title} · {job.center}{lane} · {short_day(start)} {start:%H:%M}"
 
 
 def short_day(moment: datetime) -> str:
@@ -178,6 +178,12 @@ def _run(conn: sqlite3.Connection, settings: Settings, job_id: int, clock: Clock
             clock_note = f"; reloj del portal {offset:+.1f} s" if offset is not None else ""
             _attempt(conn, job.id, "preparar", "ok", f"página lista a las {clock.now():%H:%M:%S}{clock_note}")
 
+            # Reserva semanal: ese día puede no haber turno (festivo, cambio de horario). Antes de la
+            # apertura la lista ya muestra los turnos del día, así que se mira sin pulsar nada.
+            if job.recurrence_id is not None and clock.now() < opens and _slot_missing(session, at, job.activity):
+                _attempt(conn, job.id, "turno", "no", "el turno no aparece ese día en el portal")
+                return _finish(conn, settings, job.id, "fallido", NO_SLOT_THAT_DAY)
+
             # Un carrito con algo pendiente (aunque esté caducado) bloquea añadir el turno: se mira ya,
             # antes de la hora, para no descubrirlo en el momento de pulsar (30/09 18:30)
             in_cart = False
@@ -198,10 +204,12 @@ def _run(conn: sqlite3.Connection, settings: Settings, job_id: int, clock: Clock
                 in_cart, reason = _click_until_in_cart(conn, settings, job, session, at, day, clock)
             if not in_cart:
                 session.capture("sin_conseguir")
+                if _start_fallback_watch(conn, job, reason):
+                    return _finish(conn, settings, job.id, "fallido", f"{reason} {WATCHING_NOW}")
                 return _finish(conn, settings, job.id, "fallido", reason, offer_watch=True)
 
             cart = session.read_cart(day, at)
-            problem = _cart_problem(cart)
+            problem = _cart_problem(cart, profile.pay_with_wallet)
             if problem:
                 session.capture("carrito_no_valido")  # para estudiar carritos nuevos (p. ej. con abono)
                 _attempt(conn, job.id, "carrito", "no", problem)
@@ -243,7 +251,7 @@ def _prepare_with_retries(conn, job, session, username, password, day, opens, cl
         try:
             relogged = session.start(username, password)
             _attempt(conn, job.id, "sesion", "ok", "login hecho" if relogged else "sesión guardada válida")
-            session.prepare(job.service, job.center_id, day)
+            session.prepare(_target(conn, job), day)
             return
         except portal.PortalError as exc:
             _attempt(conn, job.id, f"preparar #{n}", "error", str(exc))
@@ -251,11 +259,29 @@ def _prepare_with_retries(conn, job, session, username, password, day, opens, cl
                 raise
 
 
+NO_SLOT_THAT_DAY = ("Ese día no aparece el turno en el portal (¿festivo o cambio de horario?). "
+                    "La reserva semanal sigue: lo intento la semana que viene.")
+
+
+def _slot_missing(session, at, activity) -> bool:
+    """¿Seguro que el turno no está en la lista? Si no se puede leer, se sigue como siempre."""
+    try:
+        return not session.slot_state(at, activity).found
+    except portal.BrowserClosed:
+        raise
+    except portal.PortalError:
+        return False
+
+
+def _target(conn, job):
+    return target_of(conn, job.center_id, job.offer, job.center)
+
+
 def _back_to_slot(conn, job, session, day) -> None:
     """Tras mirar el carrito antes de la hora, vuelve a la página del turno (con reintentos)."""
     for n in range(1, PREPARE_TRIES + 1):
         try:
-            session.recover(job.service, job.center_id, day)
+            session.recover(_target(conn, job), day)
             return
         except portal.BrowserClosed:
             raise
@@ -353,7 +379,7 @@ def _click_until_in_cart(conn, settings, job, session, at, day, clock) -> tuple[
                     return False, f"{reason} (el portal no respondió en {_minutes(attempt_window(settings))})"
                 session.capture(f"intento{n}")
                 clock.sleep(wait)
-                session.recover(job.service, job.center_id, day)
+                session.recover(_target(conn, job), day)
                 _attempt(conn, job.id, "reentrar", "ok", f"página del turno abierta de nuevo (tras esperar {wait} s)")
             else:
                 failures_in_a_row = 0  # el portal ha respondido al clic: se vuelve a ir rápido
@@ -382,7 +408,21 @@ LEFT_IN_CART = ("El turno se ha quedado en tu carrito del portal: si no lo quier
                 "porque mientras siga ahí bloquea otras reservas (el bot nunca vacía el carrito).")
 
 
-def _cart_problem(cart) -> str | None:
+WATCHING_NOW = "Vigilo el turno por si se libera una plaza (y la reservo si sale)."
+
+
+def _start_fallback_watch(conn, job, reason: str) -> bool:
+    """Si la reserva lo pedía, pasa a vigilar el turno. No si el turno ya es tuyo ni si ya ha empezado."""
+    if not job.fallback_watch or job.mode != "reservar":
+        return False
+    if reason.startswith("Ya tienes este turno") or job.slot_at <= datetime.now(job.slot_at.tzinfo):
+        return False
+    watch_id = jobs_repo.create_watch_from(conn, job, "reservar")
+    _attempt(conn, job.id, "vigilar", "ok", f"pasa a vigilar el turno (reserva #{watch_id})")
+    return True
+
+
+def _cart_problem(cart, pay_with_wallet: bool = True) -> str | None:
     if cart.items != 1 or not cart.matches_slot:
         return (f"El carrito tiene {cart.items} elementos y no solo este turno: no he confirmado para no pagar "
                 "otras cosas.")
@@ -390,6 +430,9 @@ def _cart_problem(cart) -> str | None:
         return "El portal pide aceptar condiciones antes de pagar: no he confirmado."
     if cart.covered_by_pass:
         return None  # sin formas de pago: el turno entra en el abono y se confirma sin pagar nada
+    if not pay_with_wallet:
+        return ("El abono no cubre este turno y tienes desactivado pagar con el monedero (Perfil): "
+                "no he confirmado.")
     if cart.wallet_balance is None:
         return "El monedero no aparece como forma de pago: no he confirmado (el bot nunca usa tarjeta ni Bizum)."
     if cart.total is None:

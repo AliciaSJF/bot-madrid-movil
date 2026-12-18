@@ -1,4 +1,4 @@
-"""Turnos (horas y plazas libres) de un centro para varios días, en una sola visita. Solo lectura."""
+"""Turnos (horas y plazas libres) de una oferta de un centro para varios días, en una sola visita. Solo lectura."""
 
 from dataclasses import dataclass
 from datetime import date, time
@@ -7,13 +7,15 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
 
 from src.config import Settings
+from src.offers import Target
 from src.portal import selectors as sel
 from src.portal.auth import session_is_valid
 from src.portal.browser import describe_error, goto, open_context, session_file
-from src.portal.centers import open_service
+from src.portal.catalog import open_target
 from src.portal.errors import PortalError, SessionExpired
 
 DAY_CHANGE_SETTLE_MS = 800
+MAX_MONTHS_FORWARD = 13
 
 
 @dataclass(frozen=True)
@@ -26,12 +28,9 @@ class PortalSlot:
     selectable: bool  # False si el portal lo tacha (sin plazas o ya pasado)
 
 
-Target = tuple[str, int]  # (servicio, facility_code)
-
-
-def fetch_slots(settings: Settings, profile_id: int, service: str, portal_id: int, days: list[date]) -> list[PortalSlot]:
-    """Turnos de un centro para cada día pedido. Lanza SessionExpired si la sesión no vale."""
-    result = fetch_slots_many(settings, profile_id, [(service, portal_id)], days)[(service, portal_id)]
+def fetch_slots(settings: Settings, profile_id: int, target: Target, days: list[date]) -> list[PortalSlot]:
+    """Turnos de una oferta de un centro para cada día pedido. Lanza SessionExpired si la sesión no vale."""
+    result = fetch_slots_many(settings, profile_id, [target], days)[target]
     if isinstance(result, PortalError):
         raise result
     return result
@@ -40,9 +39,9 @@ def fetch_slots(settings: Settings, profile_id: int, service: str, portal_id: in
 def fetch_slots_many(
     settings: Settings, profile_id: int, targets: list[Target], days: list[date]
 ) -> dict[Target, list[PortalSlot] | PortalError]:
-    """Varios centros en una sola visita (un navegador, una comprobación de sesión).
+    """Varias ofertas (de uno o varios centros) en una sola visita (un navegador, una comprobación de sesión).
 
-    Un fallo en un centro no impide leer los demás: su resultado es el PortalError.
+    Un fallo en una no impide leer las demás: su resultado es el PortalError.
     Lanza SessionExpired si la sesión no vale.
     """
     state = session_file(settings, profile_id)
@@ -54,37 +53,27 @@ def fetch_slots_many(
             page = context.new_page()
             if not session_is_valid(page):  # deja la página en Home
                 raise SessionExpired("La sesión guardada ha caducado.")
-            for i, (service, portal_id) in enumerate(targets):
+            for i, target in enumerate(targets):
                 if i > 0:
-                    goto(page, sel.HOME_URL)  # el token de AltaEventos cambia: volver a entrar desde Home
+                    goto(page, sel.HOME_URL)  # los token del portal cambian: volver a entrar desde Home
                 try:
-                    results[(service, portal_id)] = _read_center_week(page, service, portal_id, days)
+                    results[target] = _read_week(page, target, days)
                 except PortalError as exc:
-                    results[(service, portal_id)] = exc
+                    results[target] = exc
                 except PlaywrightError as exc:
-                    results[(service, portal_id)] = PortalError(describe_error(exc))
+                    results[target] = PortalError(describe_error(exc))
     except PlaywrightError as exc:
         raise PortalError(describe_error(exc)) from None
     return results
 
 
-def _read_center_week(page: Page, service: str, portal_id: int, days: list[date]) -> list[PortalSlot]:
-    open_service(page, service)
-    open_center(page, portal_id)
+def _read_week(page: Page, target: Target, days: list[date]) -> list[PortalSlot]:
+    open_target(page, target)
     slots: list[PortalSlot] = []
     for day in days:
         select_day(page, day)
         slots.extend(read_slots(page, day))
     return slots
-
-
-def open_center(page: Page, portal_id: int) -> None:
-    card = page.locator(sel.CENTER_CARD_BY_ID.format(portal_id=portal_id))
-    if card.count() == 0:
-        raise PortalError("Ese polideportivo ya no aparece en la lista del portal.")
-    card.first.click()
-    page.locator(sel.SLOTS_DATEPICKER).wait_for()
-    page.wait_for_load_state("networkidle")
 
 
 def select_day(page: Page, day: date) -> None:
@@ -95,7 +84,10 @@ def select_day(page: Page, day: date) -> None:
         return
 
     cell = page.locator(sel.DATEPICKER_DAY.format(day=key))
-    if cell.count() == 0:  # el día está en el mes siguiente del calendario
+    # El día está en un mes posterior del calendario: avanzar mes a mes (el portal deja hasta un año)
+    for _ in range(MAX_MONTHS_FORWARD):
+        if cell.count():
+            break
         page.locator(sel.DATEPICKER_NEXT).first.click()
         cell = page.locator(sel.DATEPICKER_DAY.format(day=key))
     if cell.count() == 0:

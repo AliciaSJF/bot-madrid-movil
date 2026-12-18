@@ -1,19 +1,49 @@
 {% extends "app_base.html" %}
-{% block title %}{{ center.name }}{% endblock %}
-{% block header %}
-<header class="topbar">
-  <a class="back" href="/reservar/{{ service }}" aria-label="Volver a elegir polideportivo">‹</a>
-  <h1 class="topbar-title">{{ center.name }}</h1>
-  {% include "_theme_toggle.html" %}
-  <a class="avatar avatar-sm" href="/perfiles" style="--c: {{ profile.color }}" aria-label="Cambiar de perfil ({{ profile.display_name }})">{{ profile.initial }}</a>
-</header>
-{% endblock %}
+{% block title %}{{ offer.title }}{% endblock %}
+{% block back_url %}/reservar/c/{{ center.portal_id }}{% endblock %}
+{% block back_label %}Volver a {{ center.name }}{% endblock %}
+{% block heading %}{{ offer.title }}{% endblock %}
 {% block content %}
-<p class="step">Paso 3 de 4 · {{ SERVICES[service] }} · Elige turno</p>
+{% set here = "/reservar/c/" ~ center.portal_id ~ "/turnos?o=" ~ (offer.key | urlencode) %}
+<div class="subhead">
+  <p class="subhead-text">{{ center.name }} · {{ SECTION_LABELS[offer.section] }}</p>
+  <form method="post" action="/reservar/c/{{ center.portal_id }}/atajo">
+    <input type="hidden" name="o" value="{{ offer.key }}">
+    <input type="hidden" name="on" value="{{ 'false' if is_shortcut else 'true' }}">
+    <input type="hidden" name="next" value="{{ here }}&amp;dia={{ selected.isoformat() }}">
+    <button class="fav star" type="submit" aria-pressed="{{ 'true' if is_shortcut else 'false' }}"
+            aria-label="{{ 'Quitar de' if is_shortcut else 'Añadir a' }} tus atajos">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>
+    </button>
+  </form>
+</div>
 
-<nav class="week" aria-label="Días">
+<div class="week-nav">
+  {% if prev_week %}
+  <a class="icon-btn" href="{{ here }}&amp;dia={{ prev_week.isoformat() }}" aria-label="Semana anterior">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+  </a>
+  {% else %}<span class="icon-btn is-off" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></span>{% endif %}
+  <form method="get" action="/reservar/c/{{ center.portal_id }}/turnos" class="week-jump">
+    <input type="hidden" name="o" value="{{ offer.key }}">
+    <label class="week-range">
+      <span>{{ days[0] | day_month }} – {{ days[-1] | day_month }}</span>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>
+      <input type="date" name="dia" value="{{ selected.isoformat() }}" min="{{ today.isoformat() }}" max="{{ last_day.isoformat() }}"
+             aria-label="Ir a una fecha" onchange="if (this.value) this.form.submit()">
+    </label>
+  </form>
+  {% if next_week %}
+  <a class="icon-btn" href="{{ here }}&amp;dia={{ next_week.isoformat() }}" aria-label="Semana siguiente">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+  </a>
+  {% else %}<span class="icon-btn is-off" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></span>{% endif %}
+</div>
+
+<nav class="week card" aria-label="Días">
   {% for d in days %}
-  <a class="week-day{% if d == selected %} is-selected{% endif %}" href="?dia={{ d.isoformat() }}" {% if d == selected %}aria-current="date"{% endif %}>
+  <a class="week-day{% if d == selected %} is-selected{% endif %}{% if not has_data_by_day[d] %} is-unknown{% endif %}"
+     href="{{ here }}&amp;dia={{ d.isoformat() }}" {% if d == selected %}aria-current="date"{% endif %}>
     <span class="week-dow">{{ d | weekday }}</span>
     <span class="week-num">{{ d.day }}</span>
     {% if free_by_day[d] %}<span class="week-dot" aria-label="{{ free_by_day[d] }} turnos con plazas"></span>
@@ -26,50 +56,50 @@
   Consultando huecos en el portal…
 </div>
 
-{% if day_slots %}
 {% set groups = day_slots | groupby("activity") %}
+<div class="day-head">
+  <h2 class="day-title">{{ selected | long_day }}</h2>
+  {% if groups | length == 1 and " · " in groups[0].grouper %}<p class="day-sub">{{ groups[0].grouper | activity }}</p>{% endif %}
+</div>
+
+{% if day_slots %}
 {% for group in groups %}
-{% if groups | length > 1 %}<h2 class="activity-title">{{ group.grouper | activity }}</h2>{% endif %}
-<ul class="slots" aria-label="Turnos del {{ selected | weekday }} {{ selected | day_month }}{% if groups | length > 1 %}, {{ group.grouper | activity }}{% endif %}">
+{% if groups | length > 1 %}<h3 class="activity-title">{{ group.grouper | activity }}</h3>{% endif %}
+<div class="cards slot-cards" aria-label="Turnos del {{ selected | long_day }}{% if groups | length > 1 %}, {{ group.grouper | activity }}{% endif %}">
   {% for s in group.list %}
-  <li>
-    {% if s.status == "pasado" %}
-    <span class="slot is-pasado" aria-disabled="true">
-      <span class="slot-time">{{ s.time.strftime("%H:%M") }}</span>
-      <span class="slot-info">Pasado</span>
-    </span>
+  {% set is_planned = (s.day, s.time, s.activity) in planned %}
+  {% if is_planned %}
+  <a class="card tcard slot-card tone-accent is-programado" href="/reservas" aria-label="{{ s.time.strftime('%H:%M') }}: ya programado, ver Mis reservas">
+    <span class="slot-time">{{ s.time.strftime("%H:%M") }}</span>
+    <span class="slot-info">Programado</span>
+  </a>
+  {% else %}
+  {% set tone = {"libre": "ok", "completo": "danger"}.get(s.status, "muted") %}
+  <a class="card tcard slot-card tone-{{ tone }} is-{{ s.status }}" href="/reservar/c/{{ center.portal_id }}/programar?o={{ offer.key | urlencode }}&amp;dia={{ s.day.isoformat() }}&amp;hora={{ s.time.strftime('%H:%M') }}&amp;actividad={{ s.activity | urlencode }}">
+    <span class="slot-time">{{ s.time.strftime("%H:%M") }}</span>
+    {% if s.status == "sin_abrir" %}
+    <span class="slot-info" title="Abre {{ s.opens_at | slot }}">Abre {{ s.opens_at | until }}</span>
     {% else %}
-    <a class="slot is-{{ s.status }}" href="/reservar/{{ service }}/{{ center.portal_id }}/programar?dia={{ s.day.isoformat() }}&amp;hora={{ s.time.strftime('%H:%M') }}&amp;actividad={{ s.activity | urlencode }}">
-      <span class="slot-time">{{ s.time.strftime("%H:%M") }}</span>
-      {% if s.status == "libre" %}
-      <span class="slot-info"><strong>{{ s.free }}</strong>/{{ s.total }} libres</span>
-      {% elif s.status == "completo" %}
-      <span class="slot-info">Completo · observar</span>
-      {% else %}
-      <span class="slot-info">Abre {{ s.opens_at | slot }}</span>
-      {% endif %}
-    </a>
+    <span class="slot-info">{{ s.free }}/{{ s.total }} plazas{% if s.status == "completo" %}<span class="visually-hidden"> (completo)</span>{% endif %}</span>
     {% endif %}
-  </li>
+  </a>
+  {% endif %}
   {% endfor %}
-</ul>
+</div>
 {% endfor %}
+{% elif past_count %}
+<div class="empty"><p>Ya no quedan turnos hoy.</p></div>
 {% elif has_data_by_day[selected] %}
 <div class="empty"><p>No hay turnos este día.</p></div>
 {% elif not stale %}
 <div class="empty"><p>Sin datos de este día todavía.</p></div>
 {% endif %}
 
-<div class="legend" aria-hidden="true">
-  <span><i class="dot is-libre"></i>Libre</span>
-  <span><i class="dot is-completo"></i>Completo</span>
-  <span><i class="dot is-sin_abrir"></i>Aún no abre</span>
-</div>
-
-<form method="post" action="/reservar/{{ service }}/{{ center.portal_id }}/huecos" class="refresh" id="refresh-form"
+<form method="post" action="/reservar/c/{{ center.portal_id }}/turnos/huecos" class="refresh" id="refresh-form"
       onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Consultando el portal…'">
+  <input type="hidden" name="o" value="{{ offer.key }}">
   <input type="hidden" name="dia" value="{{ selected.isoformat() }}">
-  <button class="btn btn-ghost" type="submit">Actualizar huecos</button>
+  <button class="btn btn-ghost btn-small" type="submit">Actualizar huecos</button>
   {% if fetched_at %}<p class="hint">Consultado: {{ fetched_at | slot }}</p>{% endif %}
 </form>
 

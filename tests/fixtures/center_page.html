@@ -1,0 +1,85 @@
+<!doctype html>
+<!-- Página de un centro FALSA y mínima: reproduce la estructura que lee src/portal/catalog.py
+     (verificada el 2026-12-14 en /DeportesWeb/Centro, solo navegando). Sin datos personales ni de sesión.
+     Los enlaces jQuery del portal van en un script que no se ejecuta (se leen como texto); el
+     comportamiento (abrir categoría en el mismo sitio, volver, ir a los turnos) lo imita un script mínimo. -->
+<html lang="es">
+<body>
+  <h2 class="facility-header-title">La Fundi</h2>
+  <div id="ContentFixedSection_uCentro_uSecciones_divSections" class="navigation-sections"></div>
+
+  <template id="sections">
+    <section class="navigation-section">
+      <div class="navigation-section-title-description"><h2 class="navigation-section-title">Reserva de clases abiertas</h2></div>
+      <div class="navigation-section-widget-collection-items">
+        <article class="navigation-section-widget-collection-item"><h4 title="Oferta de actividades por día y centro">Oferta de actividades por día y centro</h4></article>
+        <article class="navigation-section-widget-collection-item"><h4 title="Actividades en sala">Actividades en sala</h4></article>
+        <article class="navigation-section-widget-collection-item"><h4 title="Cubo Gym Cross training / Funcional">Cubo Gym Cross training / Funcional</h4></article>
+        <article class="navigation-section-widget-collection-item"><h4 title="Otras actividades">Otras actividades</h4></article>
+      </div>
+    </section>
+    <section class="navigation-section">
+      <div class="navigation-section-title-description"><h2 class="navigation-section-title">Alquiler de unidades deportivas</h2></div>
+      <div class="navigation-section-widget-collection-items">
+        <article class="navigation-section-widget-collection-item"><h4 title="Deportes de pelota">Deportes de pelota</h4></article>
+      </div>
+    </section>
+    <section class="navigation-section">
+      <div class="navigation-section-title-description"><h2 class="navigation-section-title">Entradas de uso libre</h2></div>
+      <div class="navigation-section-widget-collection-items">
+        <article class="navigation-section-widget-collection-item"><h4 title="Oferta de entradas por uso y centro">Oferta de entradas por uso y centro</h4></article>
+        <article class="navigation-section-widget-collection-item"><h4 title="Sala multitrabajo">Sala multitrabajo</h4></article>
+      </div>
+    </section>
+  </template>
+
+  <template id="Actividades en sala">
+    <article class="navigation-section-widget-collection-item"><h4 title="Fitness">Fitness</h4></article>
+    <article class="navigation-section-widget-collection-item"><h4 title="Pilates">Pilates</h4></article>
+  </template>
+  <template id="Otras actividades">
+    <article class="navigation-section-widget-collection-item"><h4 title="Baloncesto acondicionamiento">Baloncesto acondicionamiento</h4></article>
+  </template>
+
+  <script type="text/plain">
+    $collectionItemDiv.on('click', { menu_code: '8580', menu_title: 'Oferta de actividades por día y centro', menu_type: 9 }, ContentFixedSection_uCentro_uSecciones_doPostBackSelectMenu);
+    $collectionItemDiv.on('click', { menu_code: '8514', menu_title: 'Actividades en sala' }, ContentFixedSection_uCentro_uSecciones_doPostBackSelectSubmenu);
+    $collectionItemDiv.on('click', { menu_code: '8581', menu_title: 'Cubo Gym Cross training / Funcional', menu_type: 9 }, ContentFixedSection_uCentro_uSecciones_doPostBackSelectMenu);
+    $collectionItemDiv.on('click', { menu_code: '8574', menu_title: 'Otras actividades' }, ContentFixedSection_uCentro_uSecciones_doPostBackSelectSubmenu);
+    $collectionItemDiv.on('click', { menu_code: '8584', menu_title: 'Deportes de pelota' }, ContentFixedSection_uCentro_uSecciones_doPostBackSelectSubmenu);
+    $collectionItemDiv.on('click', { menu_code: '8508', menu_title: 'Oferta de entradas por uso y centro', menu_type: 9 }, ContentFixedSection_uCentro_uSecciones_doPostBackSelectMenu);
+    $collectionItemDiv.on('click', { menu_code: '8503', menu_title: 'Sala multitrabajo', menu_type: 9 }, ContentFixedSection_uCentro_uSecciones_doPostBackSelectMenu);
+  </script>
+  <script>
+    const box = document.getElementById("ContentFixedSection_uCentro_uSecciones_divSections");
+    const categories = ["Actividades en sala", "Otras actividades", "Deportes de pelota"];
+    const toSlots = () => { location.href = "/DeportesWeb/Modulos/VentaServicios/Eventos/AltaEventos?token=fake"; };
+    // Como un UpdatePanel: el contenido nuevo llega un poco después del clic
+    const later = (fn) => setTimeout(fn, 50);
+
+    function showSections() {
+      box.innerHTML = document.getElementById("sections").innerHTML;
+      box.querySelectorAll("article").forEach((card) => {
+        const title = card.querySelector("h4").getAttribute("title");
+        card.addEventListener("click", () => later(() => categories.includes(title) ? showCategory(title) : toSlots()));
+      });
+    }
+
+    function showCategory(title) {
+      box.innerHTML =
+        '<div class="cronos-nav-btn"><div class="cronos-btn cronos-box-round"><span>arrow_back</span></div>' +
+        '<span class="cronos-nav-btn-title"></span></div>' +
+        '<section class="navigation-section"><div class="navigation-section-title-description"></div>' +
+        '<div class="navigation-section-widget-collection-items"></div></section>';
+      box.querySelector(".cronos-nav-btn-title").textContent = title;
+      const items = box.querySelector(".navigation-section-widget-collection-items");
+      const tpl = document.getElementById(title);
+      items.innerHTML = tpl ? tpl.innerHTML : "";
+      items.querySelectorAll("article").forEach((card) => card.addEventListener("click", () => later(toSlots)));
+      box.querySelector(".cronos-btn").addEventListener("click", () => later(showSections));
+    }
+
+    showSections();
+  </script>
+</body>
+</html>

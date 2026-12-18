@@ -21,24 +21,32 @@ from src.portal.errors import PortalError
 
 AFTER_CLICK_WAIT_MS = 4_000
 
-# Textos que nunca se pulsan desde el capturador, por si coinciden con un botón de acción
-FORBIDDEN_CLICKS = re.compile(r"reserv|confirm|pagar|comprar|anular|aceptar|acepto", re.IGNORECASE)
+# Textos que nunca se pulsan desde el capturador, por si coinciden con un botón de acción.
+# Las horas (p. ej. «19:00») tampoco: pulsar la hora de un turno lo mete en el carrito.
+FORBIDDEN_CLICKS = re.compile(r"reserv|confirm|pagar|comprar|anular|aceptar|acepto|\d{1,2}:\d{2}", re.IGNORECASE)
+
+
+def check_click(text: str) -> None:
+    """Deja pasar solo menús: los títulos exactos de sel.MENU_TITLES o textos sin palabras de acción."""
+    if text in sel.MENU_TITLES:
+        return
+    if FORBIDDEN_CLICKS.search(text):
+        raise ValueError(f"El capturador no pulsa «{text}»: podría ser una acción, no un menú.")
 
 
 def capture_pages(settings: Settings, profile_id: int, paths: list[str], clicks: list[str] | None = None) -> Path:
     """Con la sesión guardada del perfil: abre cada ruta y, tras la última, pulsa las tarjetas
-    indicadas en orden. Guarda HTML, captura, enlaces y URL de cada página."""
+    indicadas en orden. Guarda HTML, captura, enlaces y URL de cada página, y la traza (trace.zip)."""
     state = session_file(settings, profile_id)
     if not state.exists():
         raise PortalError("Este perfil no tiene sesión guardada: prueba antes la conexión.")
     for text in clicks or []:
-        if FORBIDDEN_CLICKS.search(text):
-            raise ValueError(f"El capturador no pulsa «{text}»: podría ser una acción, no un menú.")
+        check_click(text)
 
     out_dir = settings.data_dir / "capturas" / datetime.now().strftime("%Y%m%d-%H%M%S")
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
-        with open_context(settings, state) as context:
+        with open_context(settings, state, trace_path=out_dir / "trace.zip") as context:
             page = context.new_page()
             if not session_is_valid(page):
                 raise PortalError("La sesión guardada ha caducado: prueba otra vez la conexión.")

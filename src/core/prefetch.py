@@ -1,8 +1,9 @@
 """Precarga en segundo plano al elegir un perfil, para que "Reservar" abra al instante.
 
 Qué trae (en una sola visita al portal por paso, y solo si hace falta):
-    1. La lista de polideportivos de cada servicio, si no hay o tiene más de un día.
-    2. Los turnos de la semana de los favoritos del perfil, si la foto tiene más de STALE_AFTER.
+    1. La lista de centros, si no hay o tiene más de un día.
+    2. Lo que ofrece el centro principal del perfil, si no está o tiene más de un día.
+    3. Los turnos de la semana de los atajos del perfil, si la foto tiene más de STALE_AFTER.
 
 Un único hilo de trabajo y como mucho una precarga pendiente por perfil. El navegador ya es de
 uno en uno (src/portal/browser.py): si una página pide datos mientras tanto, espera y los reutiliza.
@@ -11,22 +12,19 @@ uno en uno (src/portal/browser.py): si una página pide datos mientras tanto, es
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 
 from src import portal
 from src.config import Settings
 from src.core import slots as core_slots
+from src.core import catalog as core_catalog
 from src.core.booking import booking_imminent
-from src.core.centers import refresh_centers
 from src.core.connection import with_session
+from src.db import catalog as catalog_repo
 from src.db import centers as centers_repo
-from src.db import slots as slots_repo
 from src.db.database import connect
 
 log = logging.getLogger(__name__)
-
-SERVICES = ("multitrabajo", "piscina")
-CENTERS_MAX_AGE = timedelta(days=1)
 
 # Los tests lo apagan (tests/conftest.py): nunca deben hablar con el portal real
 ENABLED = True
@@ -65,17 +63,17 @@ def prefetch(settings: Settings, profile_id: int, now: datetime) -> None:
     try:
         if booking_imminent(conn, settings, now):
             return  # el navegador es para la reserva que está a punto de abrir
-        for service in SERVICES:
-            updated = centers_repo.last_updated(conn, service)
-            if updated is None or datetime.now(UTC) - updated > CENTERS_MAX_AGE:
-                refresh_centers(conn, settings, profile_id, service)
+        if core_catalog.centers_stale(conn):
+            core_catalog.refresh_centers(conn, settings, profile_id)
+        home = centers_repo.home_center(conn, profile_id)
+        if home is not None and core_catalog.catalog_stale(conn, home.portal_id):
+            core_catalog.refresh_catalog(conn, settings, profile_id, home.portal_id)
 
         days = core_slots.week(now.date())
         targets = [
-            (service, center.portal_id)
-            for service in SERVICES
-            for center in centers_repo.list_centers(conn, service, profile_id)
-            if center.is_favorite and core_slots.needs_refresh(conn, service, center.portal_id, days, now)
+            core_catalog.target(conn, center_id, offer)
+            for center_id, offer in catalog_repo.list_shortcuts(conn, profile_id)
+            if core_slots.needs_refresh(conn, offer, center_id, days, now)
         ]
         if not targets:
             return
@@ -83,18 +81,11 @@ def prefetch(settings: Settings, profile_id: int, now: datetime) -> None:
         results = with_session(
             conn, settings, profile_id, lambda: portal.fetch_slots_many(settings, profile_id, targets, days)
         )
-        for (service, center_id), found in results.items():
+        for target, found in results.items():
             if isinstance(found, portal.PortalError):
-                log.warning("Precarga: sin turnos de %s/%s: %s", service, center_id, found)
+                log.warning("Precarga: sin turnos de %s en %s: %s", target.offer.title, target.center_name, found)
                 continue
-            slots_repo.replace_days(
-                conn,
-                service,
-                center_id,
-                days,
-                (slots_repo.StoredSlot(s.day, s.time, s.activity, s.free, s.total, s.selectable) for s in found),
-                now,
-            )
+            core_slots.save_slots(conn, target, days, found, now)
         conn.commit()
     finally:
         conn.close()

@@ -17,13 +17,15 @@ from src.db import crypto
 from src.db import jobs as jobs_repo
 from src.db import profiles as profiles_repo
 from src.db import slots as slots_repo
+from src.offers import Offer
 from src.db.database import connect, init_db
 from src.notify.telegram import CallbackQuery
 from src.portal.booking import AddOutcome, BookingSession, Cart, ConfirmResult, SlotState, classify_confirmation, parse_money, spanish_date
 from src.worker.scheduler import Worker
 
+POOL = Offer("uso_libre", "", "Nado libre en piscina cubierta")
 MADRID = ZoneInfo("Europe/Madrid")
-SLOT = datetime(2026, 10, 3, 19, 0, tzinfo=MADRID)
+SLOT = datetime(2037, 10, 3, 19, 0, tzinfo=MADRID)  # sábado, en el futuro: _finish compara con la hora real
 OPENS = SLOT - timedelta(hours=49)  # 1 oct 18:00
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -72,13 +74,13 @@ class FakeSession:
         assert password == "clave-portal"
         return False
 
-    def prepare(self, service, center_id, day):
+    def prepare(self, target, day):
         self.prepared_at = self.clock.now()
 
     def server_clock_offset(self):
         return 0.3
 
-    def recover(self, service, center_id, day):
+    def recover(self, target, day):
         self.recoveries = getattr(self, "recoveries", 0) + 1
         self.clock.t += timedelta(seconds=5)
 
@@ -122,7 +124,7 @@ def settings(tmp_path):
     conn = connect(s.data_dir)
     profiles_repo.create_profile(conn, "Alicia", "#0f766e", "a@example.com", crypto.encrypt(s, "clave-portal"))
     profiles_repo.set_telegram_chat(conn, 1, 111)
-    centers_repo.replace_service_centers(conn, "piscina", [(58, "Daoíz y Velarde", "")])
+    centers_repo.upsert_centers(conn, [(58, "Daoíz y Velarde")])
     conn.commit()
     conn.close()
     return s
@@ -136,10 +138,10 @@ def sent(monkeypatch):
     return messages
 
 
-def make_job(settings, mode="reservar", on_free=None, status=None):
+def make_job(settings, mode="reservar", on_free=None, status=None, fallback_watch=False):
     conn = connect(settings.data_dir)
-    job_id = jobs_repo.create_job(conn, 1, 58, "Daoíz y Velarde", "Nado libre · Calle central", "piscina",
-                                  SLOT, mode, on_free or "reservar")
+    job_id = jobs_repo.create_job(conn, 1, 58, "Daoíz y Velarde", "Nado libre · Calle central", POOL,
+                                  SLOT, mode, on_free or "reservar", fallback_watch=fallback_watch)
     if status:
         jobs_repo.set_status(conn, job_id, status)
     conn.commit()
@@ -201,6 +203,29 @@ def test_full_slot_fails_and_offers_watch(settings, sent):
     text, buttons = sent[-1]
     assert text.startswith("❌ No se pudo reservar") and "Completo" in text
     assert buttons == [("👀 Observar", "obs:1"), ("Ignorar", "ign:1")]
+
+
+def test_full_slot_with_fallback_starts_watching(settings, sent):
+    clock = FakeClock(OPENS - timedelta(seconds=60))
+    session = FakeSession(clock, clicks=[AddOutcome(False, "Sin plazas")] * 3, state=SlotState(True, False, 0, 10))
+    assert run(settings, make_job(settings, fallback_watch=True), session, clock) == "fallido"
+    conn = connect(settings.data_dir)
+    watches = [j for j in jobs_repo.list_jobs(conn, 1) if j.mode == "observar"]
+    conn.close()
+    assert len(watches) == 1 and watches[0].on_free == "reservar" and watches[0].is_active
+    text, buttons = sent[-1]
+    assert "Vigilo el turno" in text and buttons is None  # ya vigila: no hace falta el botón
+
+
+def test_fallback_does_not_watch_a_slot_that_is_already_yours(settings, sent):
+    clock = FakeClock(OPENS - timedelta(seconds=60))
+    message = "La sesión seleccionada no permite más de 1 reserva(s) por persona."
+    session = FakeSession(clock, clicks=[AddOutcome(False, message)], cart=Cart(2, False, Decimal("8.00"), Decimal("20.00"), False))
+    assert run(settings, make_job(settings, fallback_watch=True), session, clock) == "fallido"
+    conn = connect(settings.data_dir)
+    assert jobs_repo.get_job(conn, 1).result_message.startswith("Ya tienes este turno")
+    assert all(j.mode == "reservar" for j in jobs_repo.list_jobs(conn, 1))
+    conn.close()
 
 
 def test_gives_up_after_the_attempt_window(settings, sent):
@@ -333,7 +358,7 @@ def test_button_from_another_chat_is_rejected(settings, monkeypatch):
 
 def seed_slot(settings, free, now):
     conn = connect(settings.data_dir)
-    slots_repo.replace_days(conn, "piscina", 58, [SLOT.date()],
+    slots_repo.replace_days(conn, POOL.key, 58, [SLOT.date()],
                             [slots_repo.StoredSlot(SLOT.date(), time(19), "Nado libre · Calle central", free, 10, free > 0)], now)
     conn.execute("UPDATE profiles SET portal_status = 'ok'")
     conn.commit()
@@ -364,6 +389,17 @@ def test_watch_keeps_waiting_while_full(settings, sent):
     conn = connect(settings.data_dir)
     watch.watch_tick(conn, settings, now, lambda _id: pytest.fail("no debería reservar"))
     assert jobs_repo.get_job(conn, job_id).status == "vigilando"
+    conn.close()
+
+
+def test_watch_does_not_ask_the_portal_before_the_slot_opens(settings, sent, monkeypatch):
+    now = OPENS - timedelta(hours=3)  # aún no ha abierto
+    job_id = make_job(settings, mode="observar")
+    seed_slot(settings, free=10, now=now - timedelta(hours=1))  # foto vieja: se consultaría el portal
+    monkeypatch.setattr(watch.core_slots, "refresh_slots", lambda *a, **k: pytest.fail("no debería consultar"))
+    conn = connect(settings.data_dir)
+    watch.watch_tick(conn, settings, now, lambda _id: pytest.fail("no debería reservar"))
+    assert jobs_repo.get_job(conn, job_id).status == "pendiente"
     conn.close()
 
 
@@ -458,7 +494,7 @@ def test_two_bookings_at_the_same_opening_run_in_parallel(settings, monkeypatch)
     profiles_repo.create_profile(conn, "Novio", "#1d4ed8", "b@example.com", crypto.encrypt(settings, "x"))
     conn.commit()
     for pid in (1, 2):
-        jobs_repo.create_job(conn, pid, 58, "Daoíz y Velarde", "Nado libre · Calle central", "piscina", SLOT, "reservar", None)
+        jobs_repo.create_job(conn, pid, 58, "Daoíz y Velarde", "Nado libre · Calle central", POOL, SLOT, "reservar", None)
     conn.commit()
     conn.close()
 
@@ -529,7 +565,7 @@ def test_preparation_is_retried_if_portal_is_slow(settings, sent):
     clock = FakeClock(OPENS - timedelta(seconds=60))
 
     class SlowPrepare(FakeSession):
-        def prepare(self, service, center_id, day):
+        def prepare(self, target, day):
             self.prepare_calls = getattr(self, "prepare_calls", 0) + 1
             self.clock.t += timedelta(seconds=20)
             if self.prepare_calls == 1:
@@ -691,6 +727,29 @@ def test_pass_covered_cart_is_confirmed_without_payment_method(settings, sent):
     assert "carrito" not in text.lower() and "pagad" not in text.lower() and "€" not in text
 
 
+def test_pass_only_profile_never_pays_with_the_wallet(settings, sent):
+    conn = connect(settings.data_dir)
+    profiles_repo.set_pay_with_wallet(conn, 1, False)
+    conn.commit()
+    conn.close()
+    clock = FakeClock(OPENS - timedelta(seconds=60))
+    session = FakeSession(clock, cart=Cart(1, True, Decimal("4.00"), Decimal("20.00"), False))
+    assert run(settings, make_job(settings), session, clock) == "fallido"
+    assert not session.confirmed
+    assert "desactivado pagar con el monedero" in sent[-1][0]
+
+
+def test_pass_only_profile_still_confirms_what_the_pass_covers(settings, sent):
+    conn = connect(settings.data_dir)
+    profiles_repo.set_pay_with_wallet(conn, 1, False)
+    conn.commit()
+    conn.close()
+    clock = FakeClock(OPENS - timedelta(seconds=60))
+    session = FakeSession(clock, cart=Cart(1, True, None, None, False, payment_options=0),
+                          confirm=ConfirmResult("reservado", "Compra confirmada por el portal (carrito 1).", None))
+    assert run(settings, make_job(settings), session, clock) == "reservado"
+
+
 @pytest.mark.parametrize(
     ("cart", "text"),
     [
@@ -729,7 +788,7 @@ def test_one_booking_at_a_time_per_profile(settings, sent, monkeypatch, profiles
 
     conn = connect(settings.data_dir)
     profiles_repo.create_profile(conn, "Novio", "#1d4ed8", "b@example.com", crypto.encrypt(settings, "clave-portal"))
-    ids = [jobs_repo.create_job(conn, pid, 58, "Daoíz y Velarde", "Nado libre · Calle central", "piscina",
+    ids = [jobs_repo.create_job(conn, pid, 58, "Daoíz y Velarde", "Nado libre · Calle central", POOL,
                                 SLOT, "reservar", None) for pid in profiles]
     conn.commit()
     conn.close()
@@ -750,7 +809,7 @@ def test_one_booking_at_a_time_per_profile(settings, sent, monkeypatch, profiles
             return False
 
     monkeypatch.setattr(mod, "BookingSession", lambda *a, **k: Tracked(FakeClock(OPENS)))
-    threads = [threading.Thread(target=core_booking.run_booking, args=(settings, job_id)) for job_id in ids]
+    threads = [threading.Thread(target=core_booking.run_booking, args=(settings, job_id, FakeClock(OPENS))) for job_id in ids]
     for t in threads:
         t.start()
     for t in threads:
@@ -792,3 +851,41 @@ def test_already_booked_with_expired_cart_keeps_trying(settings, sent):
 def test_expired_result_page_is_never_a_success():
     page = "cancel Expirado Daoíz y Velarde Carrito 8125509514 SALA MUSCULACION Total 0,00 € Salir"
     assert classify_confirmation("https://x/VentaServicios/CarritoResultado", page, None).status == "fallido"
+
+
+# --- reservas semanales --------------------------------------------------------
+
+def make_weekly_job(settings):
+    from src.db import recurrences as recurrences_repo
+
+    conn = connect(settings.data_dir)
+    rule_id = recurrences_repo.create(conn, 1, 58, "Daoíz y Velarde", "Nado libre · Calle central", POOL,
+                                      SLOT.weekday(), SLOT.time(), True)
+    job_id = jobs_repo.create_job(conn, 1, 58, "Daoíz y Velarde", "Nado libre · Calle central", POOL, SLOT,
+                                  "reservar", None, fallback_watch=True, recurrence_id=rule_id)
+    conn.commit()
+    conn.close()
+    return job_id
+
+
+def test_weekly_booking_skips_a_day_without_the_slot(settings, sent):
+    clock = FakeClock(OPENS - timedelta(seconds=60))
+    session = FakeSession(clock, state=SlotState(False, False, None, None))
+    job_id = make_weekly_job(settings)
+    assert run(settings, job_id, session, clock) == "fallido"
+    assert session.click_times == []  # ni un clic: ese día no hay turno
+    job, attempts = job_of(settings, job_id)
+    assert job.result_message == core_booking.NO_SLOT_THAT_DAY
+    assert attempts[-1].action == "turno"
+    text, buttons = sent[-1]
+    assert "no aparece el turno" in text and buttons is None
+    conn = connect(settings.data_dir)
+    assert len(jobs_repo.list_jobs(conn, 1)) == 1  # sin vigilancia: no hay turno que vigilar
+    conn.close()
+
+
+def test_weekly_booking_with_the_slot_books_as_usual(settings, sent):
+    clock = FakeClock(OPENS - timedelta(seconds=60))
+    session = FakeSession(clock)
+    assert run(settings, make_weekly_job(settings), session, clock) == "reservado"
+    assert session.click_times[0] == OPENS

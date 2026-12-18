@@ -4,7 +4,7 @@ Uso (desde src/core/booking.py):
 
     with BookingSession(settings, profile_id) as session:
         session.start(username, password)        # sesión válida o login (1 min antes)
-        session.prepare(service, center_id, day)  # centro y día ya abiertos
+        session.prepare(target, day)             # oferta del centro y día ya abiertos
         ...esperar a la hora exacta...
         outcome = session.try_add_to_cart(at, activity)   # repetir si hace falta
         cart = session.read_cart(day, at)
@@ -27,12 +27,13 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from src.config import Settings
+from src.offers import Target
 from src.portal import selectors as sel
 from src.portal.auth import login, session_is_valid
 from src.portal.browser import describe_error, goto, open_context, session_file
-from src.portal.centers import open_service
+from src.portal.catalog import open_target
 from src.portal.errors import BrowserClosed, PortalError
-from src.portal.slots import open_center, select_day
+from src.portal.slots import select_day
 
 # Observado el 2026-09-30: en el minuto de apertura el portal tardó 28 s en responder.
 # Mientras procesa un clic no se vuelve a pulsar (sería mandar otra petición encima).
@@ -169,23 +170,22 @@ class BookingSession:
         except PlaywrightError as exc:  # el mensaje podría incluir lo escrito: se tapa
             raise _portal_error(exc, username, password) from None
 
-    def prepare(self, service: str, center_id: int, day: date) -> None:
-        """Abre el centro y el día del turno, listo para pulsar."""
+    def prepare(self, target: Target, day: date) -> None:
+        """Abre los turnos de la oferta en el centro y el día del turno, listo para pulsar."""
 
         def run() -> None:
             if sel.HOME_PATH not in self.page.url:
                 goto(self.page, sel.HOME_URL)
-            open_service(self.page, service)
-            open_center(self.page, center_id)
+            open_target(self.page, target)
             select_day(self.page, day)
 
         self._guard(run)
         self.day = day
 
-    def recover(self, service: str, center_id: int, day: date) -> None:
+    def recover(self, target: Target, day: date) -> None:
         """Vuelve a entrar desde el inicio hasta el día del turno (si la página quedó rota)."""
         self._guard(lambda: goto(self.page, sel.HOME_URL))
-        self.prepare(service, center_id, day)
+        self.prepare(target, day)
 
     def capture(self, name: str) -> Path | None:
         return self._capture(name)

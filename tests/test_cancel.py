@@ -18,9 +18,11 @@ from src.db import centers as centers_repo
 from src.db import crypto
 from src.db import jobs as jobs_repo
 from src.db import profiles as profiles_repo
+from src.offers import Offer
 from src.db.database import connect, init_db
 from src.portal.cancel import CancelResult, _find_row
 
+SALA = Offer("uso_libre", "", "Sala multitrabajo")
 MADRID = ZoneInfo("Europe/Madrid")
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -32,7 +34,7 @@ def settings(tmp_path):
     conn = connect(s.data_dir)
     for name in ("Alicia", "Novio"):
         profiles_repo.create_profile(conn, name, "#0f766e", f"{name}@example.com", crypto.encrypt(s, "x"))
-    centers_repo.replace_service_centers(conn, "multitrabajo", [(86, "Juan de Dios Román", "")])
+    centers_repo.upsert_centers(conn, [(86, "Juan de Dios Román")])
     conn.commit()
     conn.close()
     return s
@@ -48,7 +50,7 @@ def sent(monkeypatch):
 def booked_job(settings, profile_id=1, status="reservado", days=3):
     conn = connect(settings.data_dir)
     slot = (datetime.now(MADRID) + timedelta(days=days)).replace(hour=19, minute=0, second=0, microsecond=0)
-    job_id = jobs_repo.create_job(conn, profile_id, 86, "Juan de Dios Román", "SALA MUSCULACION", "multitrabajo",
+    job_id = jobs_repo.create_job(conn, profile_id, 86, "Juan de Dios Román", "SALA MUSCULACION", SALA,
                                   slot, "reservar", None)
     jobs_repo.set_status(conn, job_id, status)
     conn.commit()

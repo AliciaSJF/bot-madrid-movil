@@ -2,8 +2,15 @@
 {# Pantallas con un perfil elegido: cabecera con el perfil y barra inferior #}
 {% block body_class %}with-nav{% endblock %}
 
+{% block back_url %}{% endblock %}
 {% block header %}
 <header class="topbar">
+  {% set back_url = self.back_url() | trim %}
+  {% if back_url %}
+  <a class="back" href="{{ back_url }}" aria-label="{% block back_label %}Volver{% endblock %}">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+  </a>
+  {% endif %}
   <h1 class="topbar-title">{% block heading %}{% endblock %}</h1>
   {% include "_theme_toggle.html" %}
   <a class="avatar avatar-sm" href="/perfiles" style="--c: {{ profile.color }}" aria-label="Cambiar de perfil ({{ profile.display_name }})">{{ profile.initial }}</a>
@@ -25,4 +32,18 @@
     Perfil
   </a>
 </nav>
+<script>
+  // Tarjetas que se pulsan enteras (.is-click): llevan a data-href salvo si se pulsa un botón de dentro
+  document.addEventListener("click", (event) => {
+    const card = event.target.closest(".is-click");
+    if (card && !event.target.closest("button, a, input, form")) location.href = card.dataset.href;
+  });
+  document.addEventListener("keydown", (event) => {
+    const card = event.target.closest?.(".is-click");
+    if (card && event.target === card && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      location.href = card.dataset.href;
+    }
+  });
+</script>
 {% endblock %}

@@ -43,12 +43,53 @@ CAPTCHA = "iframe[src*='recaptcha'], iframe[src*='hcaptcha'], [id*='captcha' i],
 
 # --- Home con sesión: verificado 2026-09-30 ---
 
-# Tarjetas de la sección "Entradas de uso libre" (article con h4[title]); navegan por JS, sin href
-HOME_CARD = "article.navigation-section-widget-collection-item:has(h4[title='{title}'])"
-SERVICE_CARD_TITLES = {
-    "multitrabajo": "Sala multitrabajo",
-    "piscina": "Nado libre en piscina cubierta",
-}
+# Tarjetas de menú: article con h4[title]; navegan por JavaScript (sin href)
+MENU_CARD = "article.navigation-section-widget-collection-item"
+
+# Menús que contienen palabras de acción («Reserva…») pero solo navegan: el capturador puede pulsarlos
+# (src/portal/capture.py). Títulos exactos, tal como salen en la tarjeta.
+MENU_TITLES = frozenset({
+    "Reserva de clases abiertas",  # verificado 2026-12-14 (sección de la Home y de cada centro)
+})
+
+# --- Navegación por centro: verificado 2026-12-14 con capturas (solo navegando) ---
+
+# Cada sección de la Home o de un centro es section.navigation-section con su h2 de título
+SECTION = "section.navigation-section"
+SECTION_TITLE = "h2.navigation-section-title"
+HOME_CENTERS_SECTION_TITLE = "Centros deportivos municipales"
+# Las tarjetas de centro de la Home no llevan id en el HTML, pero el script de la página las enlaza así:
+#   $collectionItemDiv.on('click', { facility_code: '2', facility_name: 'La Fundi' }, …SelectFacility)
+# facility_code es el mismo número que en la lista de centros de un servicio (CENTER_CARD_BY_ID)
+HOME_FACILITY_BINDING = re.compile(
+    r"\{\s*facility_code:\s*'(\d+)',\s*facility_name:\s*'((?:[^'\\]|\\.)*)'\s*\}"
+)
+# Pulsar un centro lleva a /DeportesWeb/Centro?token=… (el token cambia: llegar siempre pulsando)
+CENTER_PAGE_PATH = "/DeportesWeb/Centro"
+CENTER_SECTIONS = "#ContentFixedSection_uCentro_uSecciones_divSections"
+# En la página del centro, el script enlaza cada tarjeta con su menú:
+#   .on('click', { menu_code: '8514', menu_title: 'Actividades en sala' }, …_doPostBackSelectSubmenu)
+#   .on('click', { menu_code: '8503', menu_title: 'Sala multitrabajo', menu_type: 9 }, …_doPostBackSelectMenu)
+# SelectSubmenu = categoría (al pulsarla, CENTER_SECTIONS pasa a listar sus actividades, misma URL);
+# SelectMenu = lleva a otra página (los turnos, en las secciones que nos interesan)
+CENTER_MENU_BINDING = re.compile(
+    r"menu_code:\s*'(\d+)',\s*menu_title:\s*'((?:[^'\\]|\\.)*)'(?:,\s*menu_type:\s*(\d+))?\s*\},\s*"
+    r"\w+_doPostBackSelect(Submenu|Menu)\b"
+)
+# Dentro de una categoría: botón de volver y su título (el de la categoría) encima de las actividades.
+# Verificado 2026-12-14 con el portal real: pulsar el botón vuelve a las secciones (si fallara, se entra de nuevo)
+SUBMENU_TITLE = CENTER_SECTIONS + " .cronos-nav-btn-title"
+SUBMENU_BACK = CENTER_SECTIONS + " .cronos-nav-btn .cronos-btn"
+# Tarjetas globales («Oferta de actividades por día y centro», «Oferta de entradas por uso y centro»):
+# no son de este centro, no se ofrecen
+GLOBAL_CARD = re.compile(r"^Oferta de", re.IGNORECASE)
+READ_CENTER_SECTIONS_JS = """
+sections => sections.map(s => ({
+  title: s.querySelector('h2.navigation-section-title')?.textContent.trim() || '',
+  cards: [...s.querySelectorAll('article.navigation-section-widget-collection-item h4[title]')]
+    .map(h => h.getAttribute('title').trim()),
+}))
+"""
 
 # --- Lista de centros de un servicio (AltaEventos?token=...): verificado 2026-09-30 ---
 
@@ -58,18 +99,7 @@ CENTER_CARD = f"{CENTERS_CONTAINER} article.navigation-section-widget-collection
 # Dentro de cada tarjeta: h4[title] = nombre; span#..._spnFavorite_<id> con texto
 # "favorite" / "favorite_border"; div.navigation-section-widget-collection-item-description[title] = dirección.
 # <id> es el facility_code que usa el portal (p. ej. al marcar favorito).
-EXTRACT_CENTERS_JS = """
-cards => cards.map(card => {
-  const fav = card.querySelector("span[id*='_spnFavorite_']");
-  const desc = card.querySelector('.navigation-section-widget-collection-item-description');
-  return {
-    id: fav ? parseInt(fav.id.split('_').pop(), 10) : null,
-    name: card.querySelector('h4')?.getAttribute('title')?.trim() || '',
-    address: desc?.getAttribute('title')?.trim() || '',
-    favorite: fav ? fav.textContent.trim() === 'favorite' : false,
-  };
-})
-"""
+# Con la navegación por centro esta lista ya no sale (el centro viene elegido); se usa solo si aparece.
 
 # --- Turnos de un centro (tras pulsar el centro en la lista): verificado 2026-09-30 ---
 
@@ -84,7 +114,8 @@ SLOT_LISTS = "ul.media-list"
 # Cada actividad: div.panel-body con un div.media (h4.media-heading = nombre, p = subtítulo/edad,
 # duración, descripción) seguido de su ul.media-list. Un centro puede tener varias actividades
 # con el mismo nombre: en piscina, una por calle ("Nado libre" + "Calle central" / "Calle CON
-# BORDILLO" / "Calle SIN BORDILLO"). En sala el primer <p> es la edad ("A partir de 18 años").
+# BORDILLO" / "Calle SIN BORDILLO"). En sala el primer <p> es la edad ("A partir de 18 años"); en las
+# clases y en la sala de algunos centros, "De 16 a 64 años" (verificado 2026-12-14): también es edad.
 # Cada turno es li.media con h4 = hora, <strike> si no se puede elegir, y dos span: plazas
 # libres y "/aforo". Los turnos que aún no abren salen con libres = aforo.
 EXTRACT_SLOTS_JS = """
@@ -93,7 +124,7 @@ lists => lists.map(ul => {
   const title = (info?.querySelector('.media-heading') || ul.parentElement.querySelector('.media-heading'))
     ?.textContent.trim() || '';
   const first = info?.querySelector('p')?.textContent.trim() || '';
-  const subtitle = /^a partir/i.test(first) ? '' : first;
+  const subtitle = /^(a partir|de \\d+ a \\d+ años)/i.test(first) ? '' : first;
   return {
     activity: subtitle ? `${title} · ${subtitle}` : title,
     slots: [...ul.querySelectorAll('li.media')].map(li => {

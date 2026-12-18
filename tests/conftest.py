@@ -29,7 +29,7 @@ def no_real_portal(monkeypatch):
     monkeypatch.setattr(scheduler, "ENABLED", False)
     # open_context es la única puerta al portal real; se importa por nombre en cada módulo
     for module in (
-        "src.portal.browser", "src.portal.auth", "src.portal.centers", "src.portal.slots",
+        "src.portal.browser", "src.portal.auth", "src.portal.catalog", "src.portal.slots",
         "src.portal.capture", "src.portal.booking", "src.portal.cancel",
     ):
         monkeypatch.setattr(f"{module}.open_context", _forbidden)

@@ -17,7 +17,7 @@ PORTAL_STATUS_LABELS = {
 }
 
 _COLUMNS = (
-    "id, display_name, color, portal_username, portal_status, portal_checked_at, portal_message, telegram_chat_id"
+    "id, display_name, color, portal_username, portal_status, portal_checked_at, portal_message, telegram_chat_id, pay_with_wallet"
 )
 
 
@@ -31,6 +31,8 @@ class Profile:
     portal_checked_at: datetime | None = None
     portal_message: str | None = None
     telegram_chat_id: int | None = None
+    # Si el abono no cubre el turno, pagar con el monedero (si no, el bot no confirma y avisa)
+    pay_with_wallet: bool = True
 
     @property
     def telegram_linked(self) -> bool:
@@ -52,6 +54,7 @@ def _from_row(row: sqlite3.Row) -> Profile:
         portal_checked_at=datetime.fromisoformat(checked) if checked else None,
         portal_message=row["portal_message"],
         telegram_chat_id=int(row["telegram_chat_id"]) if row["telegram_chat_id"] else None,
+        pay_with_wallet=bool(row["pay_with_wallet"]),
     )
 
 
@@ -70,8 +73,11 @@ def get_profile_by_name(conn: sqlite3.Connection, display_name: str) -> Profile 
     return _from_row(row) if row else None
 
 
-def name_exists(conn: sqlite3.Connection, display_name: str) -> bool:
-    row = conn.execute("SELECT 1 FROM profiles WHERE display_name = ?", (display_name,)).fetchone()
+def name_exists(conn: sqlite3.Connection, display_name: str, exclude_id: int | None = None) -> bool:
+    """¿Hay otro perfil con ese nombre? exclude_id: el que se está editando no cuenta."""
+    row = conn.execute(
+        "SELECT 1 FROM profiles WHERE display_name = ? AND id IS NOT ?", (display_name, exclude_id)
+    ).fetchone()
     return row is not None
 
 
@@ -88,6 +94,35 @@ def create_profile(
         (display_name, color, portal_username, portal_password_enc, datetime.now(UTC).isoformat()),
     )
     return cur.lastrowid
+
+
+def update_profile(
+    conn: sqlite3.Connection,
+    profile_id: int,
+    display_name: str,
+    color: str,
+    portal_username: str,
+    portal_password_enc: str | None = None,
+) -> None:
+    """Cambia los datos del perfil. Sin contraseña nueva (None) se queda la que había.
+
+    Si cambian el email o la contraseña, la última prueba de conexión ya no vale: vuelve a «Sin probar».
+    """
+    current = get_profile(conn, profile_id)
+    if current is None:
+        raise LookupError(f"No existe el perfil {profile_id}")
+    conn.execute(
+        "UPDATE profiles SET display_name = ?, color = ?, portal_username = ? WHERE id = ?",
+        (display_name, color, portal_username, profile_id),
+    )
+    if portal_password_enc is not None:
+        conn.execute("UPDATE profiles SET portal_password_enc = ? WHERE id = ?", (portal_password_enc, profile_id))
+    if portal_password_enc is not None or portal_username != current.portal_username:
+        conn.execute(
+            "UPDATE profiles SET portal_status = 'sin_probar', portal_checked_at = NULL, portal_message = NULL "
+            "WHERE id = ?",
+            (profile_id,),
+        )
 
 
 def get_portal_password_enc(conn: sqlite3.Connection, profile_id: int) -> str:
@@ -138,3 +173,7 @@ def set_telegram_chat(conn: sqlite3.Connection, profile_id: int, chat_id: int | 
         "WHERE id = ?",
         (str(chat_id) if chat_id is not None else None, profile_id),
     )
+
+
+def set_pay_with_wallet(conn: sqlite3.Connection, profile_id: int, on: bool) -> None:
+    conn.execute("UPDATE profiles SET pay_with_wallet = ? WHERE id = ?", (int(on), profile_id))

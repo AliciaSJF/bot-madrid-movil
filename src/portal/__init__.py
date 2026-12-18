@@ -1,8 +1,9 @@
 """Todo lo que habla con deportesweb.madrid.es. El resto del código solo usa lo exportado aquí."""
 
 from src.portal.auth import SessionResult, ensure_session
+from src.portal.browser import forget_session
 from src.portal.cancel import CancelResult, cancel_reservation
-from src.portal.centers import PortalCenter, fetch_centers
+from src.portal.catalog import PortalCenter, fetch_catalog, fetch_centers
 from src.portal.errors import (
     BrowserClosed,
     CaptchaDetected,
@@ -26,7 +27,9 @@ __all__ = [
     "VerificationRequired",
     "cancel_reservation",
     "ensure_session",
+    "fetch_catalog",
     "fetch_centers",
     "fetch_slots",
     "fetch_slots_many",
+    "forget_session",
 ]

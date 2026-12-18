@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- Home FALSA y mínima: reproduce la estructura que lee src/portal/catalog.py (verificada el 2026-12-14).
+     Sin datos personales ni de sesión. El portal enlaza cada tarjeta de centro con jQuery
+     ($collectionItemDiv.on('click', { facility_code, facility_name }, …)); aquí ese texto va en un
+     script que no se ejecuta, y el clic real lo hace un script mínimo que imita la navegación. -->
+<html lang="es">
+<body>
+  <section class="navigation-section">
+    <div class="navigation-section-title-description"><h2 class="navigation-section-title">Centros deportivos municipales</h2></div>
+    <div class="navigation-section-widget-collection-items">
+      <article class="navigation-section-widget-collection-item"><h4 class="navigation-section-widget-collection-item-title" title="La Fundi">La Fundi</h4></article>
+      <article class="navigation-section-widget-collection-item"><h4 class="navigation-section-widget-collection-item-title" title="Adelfas">Adelfas</h4></article>
+      <article class="navigation-section-widget-collection-item"><h4 class="navigation-section-widget-collection-item-title" title="Ángel Nieto">Ángel Nieto</h4></article>
+    </div>
+  </section>
+  <section class="navigation-section">
+    <div class="navigation-section-title-description"><h2 class="navigation-section-title">Entradas de uso libre</h2></div>
+    <div class="navigation-section-widget-collection-items">
+      <!-- Misma tarjeta que en la página del centro: no debe confundirse con la del centro -->
+      <article class="navigation-section-widget-collection-item"><h4 title="Sala multitrabajo">Sala multitrabajo</h4></article>
+    </div>
+  </section>
+  <script type="text/plain">
+    $collectionItemDiv.on('click', { facility_code: '2', facility_name: 'La Fundi' }, ContentFixedSection_uSecciones_doPostBackSelectFacility);
+    $collectionItemDiv.on('click', { facility_code: '75', facility_name: 'Adelfas' }, ContentFixedSection_uSecciones_doPostBackSelectFacility);
+    $collectionItemDiv.on('click', { facility_code: '35', facility_name: 'Ángel Nieto' }, ContentFixedSection_uSecciones_doPostBackSelectFacility);
+    $collectionItemDiv.on('click', { facility_code: '2', facility_name: 'La Fundi' }, ContentFixedSection_uSecciones_doPostBackSelectFacility);
+  </script>
+  <script>
+    document.querySelectorAll("section:first-of-type article").forEach((card) => {
+      card.addEventListener("click", () => {
+        const name = card.querySelector("h4").getAttribute("title");
+        location.href = "/DeportesWeb/Centro?token=fake&centro=" + encodeURIComponent(name);
+      });
+    });
+  </script>
+</body>
+</html>
